@@ -43,11 +43,75 @@ model User {
   campaigns       Campaign[]
   applications    CampaignApplication[]
   mediaJobs       MediaJob[]
+  notifications   Notification[]        @relation("NotificationRecipient")
+  /// Notifications this user caused (their photo shows beside them).
+  notified        Notification[]        @relation("NotificationActor")
+  businessChats   Conversation[]        @relation("ConversationBusiness")
+  creatorChats    Conversation[]        @relation("ConversationCreator")
+  sentMessages    Message[]
+  /// Business: creators I invited, and the ones I saved for later.
+  invitesSent     CampaignInvite[]      @relation("InviteBusiness")
+  invitesReceived CampaignInvite[]      @relation("InviteCreator")
+  shortlist       ShortlistedCreator[]  @relation("ShortlistBusiness")
+  shortlistedBy   ShortlistedCreator[]  @relation("ShortlistCreator")
+  /// Google, Facebook, TikTok or Instagram accounts this user can log in with.
+  loginIdentities LoginIdentity[]
+  loginAttempts   SocialLoginAttempt[]
 
   @@index([email])
   @@index([phone])
   @@index([role])
   @@map("users")
+}
+
+/// Services people can log in with. Not the same as SocialPlatform, which is
+/// where creators post (those accounts are connected through Zernio).
+enum LoginProvider {
+  GOOGLE
+  FACEBOOK
+  TIKTOK
+  INSTAGRAM
+}
+
+/// An outside account that logs in to a Cebi account. Each one opens exactly
+/// one Cebi account, and a user has at most one per provider.
+model LoginIdentity {
+  id                String        @id @default(uuid()) @db.Uuid
+  userId            String        @map("user_id") @db.Uuid
+  user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider          LoginProvider
+  /// The provider's own id for the person. Never an email or a handle: those can change hands.
+  providerAccountId String        @map("provider_account_id")
+  /// Shown in Settings so people know which account is linked.
+  label             String?
+  createdAt         DateTime      @default(now()) @map("created_at")
+
+  @@unique([provider, providerAccountId])
+  @@unique([userId, provider])
+  @@map("login_identities")
+}
+
+/// One try at logging in with (or linking) an outside account. Lives a few
+/// minutes and is deleted when used. Secrets are stored as SHA-256 hashes.
+model SocialLoginAttempt {
+  id            String        @id @default(uuid()) @db.Uuid
+  provider      LoginProvider
+  /// Set when a signed-in user is linking an account; null when logging in.
+  userId        String?       @map("user_id") @db.Uuid
+  user          User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  stateHash     String        @unique @map("state_hash")
+  /// Proves the app that finishes is the one that started (as in PKCE).
+  codeChallenge String        @map("code_challenge")
+  /// The link back into the app.
+  redirectUrl   String        @map("redirect_url")
+  /// The provider's one-time code, kept on the server. Null until they return.
+  code          String?
+  ticketHash    String?       @unique @map("ticket_hash")
+  expiresAt     DateTime      @map("expires_at")
+  createdAt     DateTime      @default(now()) @map("created_at")
+
+  @@index([expiresAt])
+  @@map("social_login_attempts")
 }
 
 /// Social networks a creator can post on.
@@ -60,36 +124,67 @@ enum SocialPlatform {
 
 /// Filled in during sign-up when the user joins as a creator.
 model CreatorProfile {
-  userId    String           @id @map("user_id") @db.Uuid
-  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId         String                 @id @map("user_id") @db.Uuid
+  user           User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// Main social handle without the "@", stored lowercase.
-  handle    String?          @unique
-  city      String?
-  platforms SocialPlatform[]
+  handle         String?                @unique
+  city           String?
+  platforms      SocialPlatform[]
   /// Niche ids from the onboarding options (food, travel, ...).
-  niches    String[]
-  createdAt DateTime         @default(now()) @map("created_at")
-  updatedAt DateTime         @updatedAt @map("updated_at")
+  niches         String[]
+  /// Accounts the creator connected (bundle.social). `platforms` above stays the list
+  /// they post on (used for matching); connecting one adds its platform.
+  socials        CreatorSocialAccount[]
+  /// The bundle.social team holding this creator's connected accounts.
+  socialTeamId   String?                @unique @map("social_team_id")
+  /// Who holds that team: "zernio" or "bundle". A different SOCIAL_PROVIDER means connecting again.
+  socialProvider String?                @map("social_provider")
+  createdAt      DateTime               @default(now()) @map("created_at")
+  updatedAt      DateTime               @updatedAt @map("updated_at")
 
   @@map("creator_profiles")
+}
+
+/// A creator's real account on one platform, connected through bundle.social
+/// Handle and followers come from the platform, never typed.
+model CreatorSocialAccount {
+  userId            String         @map("user_id") @db.Uuid
+  creator           CreatorProfile @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  platform          SocialPlatform
+  /// bundle.social's account id.
+  providerAccountId String         @unique @map("provider_account_id")
+  /// "@handle" on TikTok, Instagram and YouTube; the page name on Facebook.
+  handle            String?
+  profileUrl        String?        @map("profile_url")
+  /// From the platform (bundle.social reads it daily). Null until it reports one.
+  followers         Int?
+  /// The platform revoked access; the creator should connect again.
+  needsReconnection Boolean        @default(false) @map("needs_reconnection")
+  connectedAt       DateTime       @default(now()) @map("connected_at")
+  /// Last time the numbers were read from bundle.social.
+  statsUpdatedAt    DateTime       @default(now()) @map("stats_updated_at")
+  updatedAt         DateTime       @updatedAt @map("updated_at")
+
+  @@id([userId, platform])
+  @@map("creator_social_accounts")
 }
 
 /// Filled in during sign-up when the user joins as a business. The business
 /// name is the user's name.
 model BusinessProfile {
-  userId    String   @id @map("user_id") @db.Uuid
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  city      String
+  userId         String   @id @map("user_id") @db.Uuid
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  city           String
   /// Category id from the onboarding options (restaurant, cafe, ...).
-  category  String
+  category       String
   /// The business's real logo (PNG with a clear background works best). Used on
   /// motion end cards and to check ads show only this brand. Never drawn by AI.
-  logoUrl   String?  @map("logo_url")
-  ownerFirstName String? @map("owner_first_name")
-  ownerLastName  String? @map("owner_last_name")
+  logoUrl        String?  @map("logo_url")
+  ownerFirstName String?  @map("owner_first_name")
+  ownerLastName  String?  @map("owner_last_name")
   /// Contact for the Cebi team and, later, approved creators. Not the sign-in contact.
-  contactMobile  String? @map("contact_mobile")
-  contactEmail   String? @map("contact_email")
+  contactMobile  String?  @map("contact_mobile")
+  contactEmail   String?  @map("contact_email")
   landline       String?
   street         String?
   barangay       String?
@@ -99,8 +194,8 @@ model BusinessProfile {
   longitude      Float?
   /// Handles the business typed: { tiktok, facebook, instagram, youtube }.
   socials        Json?
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
 
   @@index([city])
   @@index([category])
@@ -229,11 +324,14 @@ model Campaign {
   spreadEvenly Boolean   @default(false) @map("spread_evenly")
   visitTimes   String[]  @map("visit_times")
 
-  publishedAt  DateTime?             @map("published_at")
-  createdAt    DateTime              @default(now()) @map("created_at")
-  updatedAt    DateTime              @updatedAt @map("updated_at")
-  applications CampaignApplication[]
-  pieces       CreatorDeliverable[]
+  publishedAt   DateTime?             @map("published_at")
+  createdAt     DateTime              @default(now()) @map("created_at")
+  updatedAt     DateTime              @updatedAt @map("updated_at")
+  applications  CampaignApplication[]
+  pieces        CreatorDeliverable[]
+  notifications Notification[]
+  messages      Message[]
+  invites       CampaignInvite[]
 
   @@index([businessId, status])
   @@index([status, applyBy])
@@ -284,38 +382,44 @@ enum DeliverableStatus {
 /// One piece an approved creator owes, e.g. "video 2 of 4 on TikTok".
 /// Created from the campaign's deliverables when the creator is approved.
 model CreatorDeliverable {
-  id            String              @id @default(uuid()) @db.Uuid
-  applicationId String              @map("application_id") @db.Uuid
-  application   CampaignApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
-  campaignId    String              @map("campaign_id") @db.Uuid
-  campaign      Campaign            @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  id               String              @id @default(uuid()) @db.Uuid
+  applicationId    String              @map("application_id") @db.Uuid
+  application      CampaignApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  campaignId       String              @map("campaign_id") @db.Uuid
+  campaign         Campaign            @relation(fields: [campaignId], references: [id], onDelete: Cascade)
   /// VIDEO or PHOTO.
-  format        String
+  format           String
   /// Null when creators don't post (UGC).
-  platform      SocialPlatform?
+  platform         SocialPlatform?
   /// 1, 2, 3 within the same format and platform.
-  number        Int
-  minSeconds    Int?                @map("min_seconds")
-  maxSeconds    Int?                @map("max_seconds")
-  status        DeliverableStatus   @default(TODO)
+  number           Int
+  minSeconds       Int?                @map("min_seconds")
+  maxSeconds       Int?                @map("max_seconds")
+  status           DeliverableStatus   @default(TODO)
   /// Link to the post, or to the file for UGC and drafts.
-  contentUrl    String?             @map("content_url")
+  contentUrl       String?             @map("content_url")
   /**
    * When contentUrl is an AI-enhanced photo: the creator's original, for the business to compare.
    */
-  originalUrl   String?             @map("original_url")
+  originalUrl      String?             @map("original_url")
   /**
    * True when the sent photo was made with Enhance (shown as "AI-enhanced").
    */
-  aiEnhanced    Boolean             @default(false) @map("ai_enhanced")
-  caption       String?
-  submittedAt   DateTime?           @map("submitted_at")
+  aiEnhanced       Boolean             @default(false) @map("ai_enhanced")
+  caption          String?
+  /// Last time it was sent (a fixed version updates it).
+  submittedAt      DateTime?           @map("submitted_at")
+  /// First time it was sent; "sent on time" on the creator profile uses this.
+  firstSubmittedAt DateTime?           @map("first_submitted_at")
   /// What the business asked to change, last time.
-  feedback      String?
-  revisionsUsed Int                 @default(0) @map("revisions_used")
-  approvedAt    DateTime?           @map("approved_at")
-  createdAt     DateTime            @default(now()) @map("created_at")
-  updatedAt     DateTime            @updatedAt @map("updated_at")
+  feedback         String?
+  revisionsUsed    Int                 @default(0) @map("revisions_used")
+  approvedAt       DateTime?           @map("approved_at")
+  /// Where the approved file went: Cebi (Watch) and the platforms the creator picked.
+  posts            PiecePost[]
+  notifications    Notification[]
+  createdAt        DateTime            @default(now()) @map("created_at")
+  updatedAt        DateTime            @updatedAt @map("updated_at")
 
   @@index([applicationId])
   @@index([campaignId, status])
@@ -324,6 +428,50 @@ model CreatorDeliverable {
 
 /// POLISH: crop, color and subtitles on the creator's own video (no AI
 /// generation). ANIMATE: a short AI clip made from a real product photo.
+/// Where an approved piece can go: Cebi's Watch screen, or a platform.
+enum PostDestination {
+  CEBI
+  TIKTOK
+  INSTAGRAM
+  FACEBOOK
+  YOUTUBE
+}
+
+/// One destination of an approved piece: shown on Cebi, or posted to the
+/// creator's connected account through the social provider (Zernio or bundle.social).
+model PiecePost {
+  id             String             @id @default(uuid()) @db.Uuid
+  pieceId        String             @map("piece_id") @db.Uuid
+  piece          CreatorDeliverable @relation(fields: [pieceId], references: [id], onDelete: Cascade)
+  destination    PostDestination
+  status         PiecePostStatus
+  /// When it goes out (now, or the time the creator picked).
+  scheduledFor   DateTime           @map("scheduled_for")
+  /// The provider's post id (platforms only).
+  providerPostId String?            @unique @map("provider_post_id")
+  /// The live post on the platform, once published.
+  postUrl        String?            @map("post_url")
+  postedAt       DateTime?          @map("posted_at")
+  /// Why it failed, in the platform's words.
+  error          String?
+  /// Last time the status was read from the provider.
+  checkedAt      DateTime?          @map("checked_at")
+  createdAt      DateTime           @default(now()) @map("created_at")
+  updatedAt      DateTime           @updatedAt @map("updated_at")
+
+  @@unique([pieceId, destination])
+  @@index([status, scheduledFor])
+  @@map("piece_posts")
+}
+
+/// Where a piece's post stands.
+enum PiecePostStatus {
+  SCHEDULED
+  PUBLISHING
+  POSTED
+  FAILED
+}
+
 enum MediaJobKind {
   POLISH
   ANIMATE
@@ -363,4 +511,138 @@ model MediaJob {
   @@index([userId, createdAt])
   @@index([status])
   @@map("media_jobs")
+}
+
+/// What a notification is about. The apps pick the screen it opens from this
+/// plus campaignId and pieceId.
+enum NotificationType {
+  /// Business: a creator asked to join a campaign.
+  APPLICATION_RECEIVED
+  /// Creator: the business approved them.
+  APPLICATION_APPROVED
+  /// Creator: the business declined them.
+  APPLICATION_DECLINED
+  /// Business: a creator sent a piece (or a fixed version) for review.
+  PIECE_SUBMITTED
+  /// Creator: the business approved a piece.
+  PIECE_APPROVED
+  /// Creator: the business asked for changes on a piece.
+  CHANGES_REQUESTED
+  /// Creator: the business marked them paid.
+  CREATOR_PAID
+  /// Creator: a scheduled or sent post went live on a platform.
+  POST_LIVE
+  /// Creator: a post didn't go through on a platform.
+  POST_FAILED
+  /// Creator: a business invited them to a campaign.
+  CAMPAIGN_INVITE
+}
+
+/// Something that happened that a user should know about, shown under the
+/// bell in the app. Title and body are written here, so both apps say the same.
+model Notification {
+  id         String              @id @default(uuid()) @db.Uuid
+  userId     String              @map("user_id") @db.Uuid
+  user       User                @relation("NotificationRecipient", fields: [userId], references: [id], onDelete: Cascade)
+  type       NotificationType
+  title      String
+  body       String
+  /// Who caused it (the business or the creator). Null for Cebi itself.
+  actorId    String?             @map("actor_id") @db.Uuid
+  actor      User?               @relation("NotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
+  campaignId String?             @map("campaign_id") @db.Uuid
+  campaign   Campaign?           @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  pieceId    String?             @map("piece_id") @db.Uuid
+  piece      CreatorDeliverable? @relation(fields: [pieceId], references: [id], onDelete: Cascade)
+  readAt     DateTime?           @map("read_at")
+  createdAt  DateTime            @default(now()) @map("created_at")
+
+  @@index([userId, createdAt])
+  @@index([userId, readAt])
+  @@map("notifications")
+}
+
+/// One chat between a business and a creator, about all their campaigns
+/// together. Opens when the creator asks to join one of the business's
+/// campaigns (later also when a business invites a creator).
+model Conversation {
+  id             String    @id @default(uuid()) @db.Uuid
+  businessId     String    @map("business_id") @db.Uuid
+  business       User      @relation("ConversationBusiness", fields: [businessId], references: [id], onDelete: Cascade)
+  creatorId      String    @map("creator_id") @db.Uuid
+  creator        User      @relation("ConversationCreator", fields: [creatorId], references: [id], onDelete: Cascade)
+  /// Copied from the newest message, so the Inbox can sort and show unread without reading every message.
+  lastMessageAt  DateTime? @map("last_message_at")
+  lastSenderId   String?   @map("last_sender_id") @db.Uuid
+  /// Up to when each side has read ("Seen" for the other side).
+  businessReadAt DateTime? @map("business_read_at")
+  creatorReadAt  DateTime? @map("creator_read_at")
+  messages       Message[]
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@unique([businessId, creatorId])
+  @@index([businessId, lastMessageAt])
+  @@index([creatorId, lastMessageAt])
+  @@map("conversations")
+}
+
+/// TEXT and PHOTO come from people. EVENT is a line Cebi writes into the chat
+/// ("Mia asked to join Ube Week") so both sides see what it's about.
+enum MessageKind {
+  TEXT
+  PHOTO
+  EVENT
+}
+
+model Message {
+  id             String       @id @default(uuid()) @db.Uuid
+  conversationId String       @map("conversation_id") @db.Uuid
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  /// Who sent it. For EVENT, who caused it.
+  senderId       String?      @map("sender_id") @db.Uuid
+  sender         User?        @relation(fields: [senderId], references: [id], onDelete: SetNull)
+  kind           MessageKind  @default(TEXT)
+  /// The text, a photo's caption, or the event line.
+  body           String?
+  /// PHOTO: the picture in our storage.
+  imageUrl       String?      @map("image_url")
+  /// The campaign it's about, when there is one (events, and messages sent from a campaign screen).
+  campaignId     String?      @map("campaign_id") @db.Uuid
+  campaign       Campaign?    @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  createdAt      DateTime     @default(now()) @map("created_at")
+
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+/// A business asking a creator to join a live campaign. The creator answers by
+/// asking to join (the usual application); there is no separate accept.
+model CampaignInvite {
+  id         String   @id @default(uuid()) @db.Uuid
+  campaignId String   @map("campaign_id") @db.Uuid
+  campaign   Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  businessId String   @map("business_id") @db.Uuid
+  business   User     @relation("InviteBusiness", fields: [businessId], references: [id], onDelete: Cascade)
+  creatorId  String   @map("creator_id") @db.Uuid
+  creator    User     @relation("InviteCreator", fields: [creatorId], references: [id], onDelete: Cascade)
+  /// The business's personal note, also sent as their first chat message.
+  message    String?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@unique([campaignId, creatorId])
+  @@index([creatorId])
+  @@index([businessId])
+  @@map("campaign_invites")
+}
+
+/// A creator a business saved for later (Find creators and Quick match).
+model ShortlistedCreator {
+  businessId String   @map("business_id") @db.Uuid
+  business   User     @relation("ShortlistBusiness", fields: [businessId], references: [id], onDelete: Cascade)
+  creatorId  String   @map("creator_id") @db.Uuid
+  creator    User     @relation("ShortlistCreator", fields: [creatorId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@id([businessId, creatorId])
+  @@map("shortlisted_creators")
 }

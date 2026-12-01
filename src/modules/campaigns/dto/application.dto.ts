@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsOptional, IsString, MaxLength } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { ApplicationStatus, SocialPlatform } from '../../../generated/prisma/enums.js';
 
 /** A creator asking to join a live campaign. */
@@ -46,4 +46,32 @@ export class ApplicationsDto {
   @ApiProperty({ description: 'Waiting for a decision' }) pending: number;
   @ApiProperty({ type: [ApplicationDto], description: 'Waiting first, then approved, then declined; oldest first' })
   applications: ApplicationDto[];
+}
+
+/** Inviting one creator, or several at once ("Invite all" from Quick match). */
+export class InviteCreatorsDto {
+  @ApiProperty({ type: [String], format: 'uuid', minItems: 1, maxItems: 50 })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(50)
+  @IsUUID('all', { each: true })
+  creatorIds: string[];
+
+  @ApiPropertyOptional({ maxLength: 500, description: 'A personal note; also sent as the first chat message' })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MaxLength(500)
+  message?: string;
+}
+
+class InviteSkipDto {
+  @ApiProperty({ format: 'uuid' }) creatorId: string;
+  @ApiProperty({ enum: ['NOT_A_CREATOR', 'NOT_ON_PLATFORM', 'ALREADY_APPLIED', 'ALREADY_INVITED'] }) code: string;
+  @ApiProperty() message: string;
+}
+
+export class InviteResultDto {
+  @ApiProperty({ type: [String], description: 'Creators invited now' }) invited: string[];
+  @ApiProperty({ type: [InviteSkipDto] }) skipped: InviteSkipDto[];
 }

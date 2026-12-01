@@ -3,7 +3,8 @@ import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, Roles } from '../../common/decorators/auth.decorators.js';
 import type { User } from '../../generated/prisma/client.js';
 import { CampaignApplicationsService } from './campaign-applications.service.js';
-import { ApplicationDto, ApplicationsDto, ApplyDto } from './dto/application.dto.js';
+import { CampaignInvitesService } from './campaign-invites.service.js';
+import { ApplicationDto, ApplicationsDto, ApplyDto, InviteCreatorsDto, InviteResultDto } from './dto/application.dto.js';
 
 /** Mobile app, business: creators who asked to join one of my campaigns. */
 @ApiTags('Business · Campaigns')
@@ -47,6 +48,27 @@ export class BusinessApplicationsController {
     @Param('applicationId', ParseUUIDPipe) applicationId: string,
   ) {
     return this.applications.decide(user, id, applicationId, 'DECLINED');
+  }
+}
+
+/** Mobile app, business: invite creators to one of my live campaigns. */
+@ApiTags('Business · Campaigns')
+@Roles('BUSINESS')
+@Controller('business/campaigns/:id/invites')
+export class BusinessInvitesController {
+  constructor(private readonly invites: CampaignInvitesService) {}
+
+  @Post()
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Invite creators (one, or up to 50 at once)',
+    description:
+      'Each creator gets a notification and the chat opens with your note. Creators it could not invite come back in skipped with a code. ' +
+      'Errors: CAMPAIGN_NOT_LIVE, APPLICATIONS_CLOSED, CAMPAIGN_FULL, NOT_FOUND.',
+  })
+  @ApiOkResponse({ type: InviteResultDto })
+  invite(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string, @Body() dto: InviteCreatorsDto) {
+    return this.invites.invite(user, id, dto.creatorIds, dto.message);
   }
 }
 

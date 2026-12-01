@@ -253,7 +253,12 @@ describe('Auth and onboarding (e2e)', () => {
     expect(verify.body.data.user.phone).toBe('+639171234567');
 
     const handle = await api().get('/v1/onboarding/handles/@MAYAEATS').set(bearer(token)).expect(200);
-    expect(handle.body.data).toEqual({ available: false });
+    expect(handle.body.data).toMatchObject({ handle: 'mayaeats', available: false, reason: 'That handle is already on Cebi' });
+    expect(handle.body.data.suggestion).toMatch(/^mayaeats\d{2,4}$/);
+    const reserved = await api().get('/v1/onboarding/handles/cebi').set(bearer(token)).expect(200);
+    expect(reserved.body.data).toMatchObject({ available: false, reason: 'That handle is reserved' });
+    const free = await api().get('/v1/onboarding/handles/kape.kalye').set(bearer(token)).expect(200);
+    expect(free.body.data).toEqual({ handle: 'kape.kalye', available: true, reason: null, suggestion: null });
 
     const done = await api()
       .post('/v1/onboarding')

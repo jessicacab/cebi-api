@@ -2,6 +2,8 @@ import { BadRequestException, HttpStatus, Injectable, NotFoundException } from '
 import { apiError } from '../../common/errors.js';
 import { Prisma, type User } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { NotificationEvents } from '../notifications/notification-events.js';
+import { MessagesService } from '../messages/messages.service.js';
 import { piecesFor } from './campaign-pieces.js';
 import { fromDay, todayInManila } from './campaign-rules.js';
 
@@ -32,7 +34,11 @@ const toView = (a: ApplicationWithCreator) => ({
 /** Creators asking to join live campaigns, and the business approving or declining them. */
 @Injectable()
 export class CampaignApplicationsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notify: NotificationEvents,
+    private readonly messages: MessagesService,
+  ) {}
 
   /** Who applied to one of my campaigns, with how many slots are taken. */
   async listForBusiness(business: User, campaignId: string) {
@@ -81,6 +87,8 @@ export class CampaignApplicationsService {
         });
       }
     });
+    await this.notify.applicationDecided(applicationId);
+    if (decision === 'APPROVED') await this.messages.approved(applicationId);
     return this.listForBusiness(business, campaignId);
   }
 
@@ -117,6 +125,9 @@ export class CampaignApplicationsService {
         data: { campaignId, creatorId: creator.id, note: note || null, visitTime: campaign.visitTimes.length ? visitTime : null },
         include: WITH_CREATOR,
       });
+      await this.notify.applicationReceived(created.id);
+      // Opens their chat with the business, starting with the creator's note.
+      await this.messages.applied(created.id);
       return toView(created);
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {

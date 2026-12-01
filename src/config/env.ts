@@ -17,9 +17,11 @@ const envSchema = z.object({
    */
   SUPABASE_PUBLISHABLE_KEY: z.string().min(1),
   /**
-   * Supabase secret key (sb_secret_..., or the legacy service_role key). Only
-   * for file uploads to Supabase Storage. Optional: without it, uploads answer
-   * STORAGE_NOT_CONFIGURED and everything else works.
+   * Supabase secret key (sb_secret_..., or the legacy service_role key). For
+   * file uploads to Supabase Storage and for social login (starting a session
+   * for an existing user). Optional: without it, uploads answer
+   * STORAGE_NOT_CONFIGURED, social login answers SOCIAL_LOGIN_NOT_CONFIGURED
+   * and everything else works.
    */
   SUPABASE_SECRET_KEY: optional(z.string().min(1)),
   /**
@@ -55,6 +57,49 @@ const envSchema = z.object({
   AI_VIDEO_DAILY_LIMIT: z.coerce.number().int().min(0).default(3),
   /** Longest video Studio will polish, in seconds (longer files may pass the 50 MB storage limit). */
   VIDEO_MAX_SECONDS: z.coerce.number().int().min(5).max(600).default(90),
+  /**
+   * Which service connects creators' accounts and posts for them: zernio
+   * (default) or bundle. Switching asks creators to connect again.
+   */
+  SOCIAL_PROVIDER: z.enum(['zernio', 'bundle']).default('zernio'),
+  /**
+   * Zernio API key (SOCIAL_PROVIDER=zernio): connecting creators' TikTok,
+   * Instagram, Facebook and YouTube, follower counts and posting. Server only.
+   * Optional: without it, Connect answers CONNECT_NOT_CONFIGURED.
+   */
+  ZERNIO_API_KEY: optional(z.string().min(1)),
+  ZERNIO_API_URL: z.url().default('https://zernio.com/api').transform((v) => v.replace(/\/+$/, '')),
+  /**
+   * bundle.social API key (SOCIAL_PROVIDER=bundle), for creators connecting their real TikTok,
+   * Instagram, Facebook and YouTube accounts (follower counts now; posting
+   * and post reports later). Server only. Optional: without it, Connect
+   * answers CONNECT_NOT_CONFIGURED. Follower counts need the Pro plan.
+   */
+  BUNDLE_SOCIAL_API_KEY: optional(z.string().min(1)),
+  BUNDLE_SOCIAL_API_URL: z.url().default('https://api.bundle.social').transform((v) => v.replace(/\/+$/, '')),
+  /**
+   * App link schemes creators may be sent back to after connecting:
+   * the app's own scheme, plus Expo Go's exp/exps in development.
+   */
+  CONNECT_REDIRECT_SCHEMES: z
+    .string()
+    .default('cebi,exp,exps')
+    .transform((v) => v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)),
+  /**
+   * This API's public https address, for example https://api.cebi.app. Social
+   * login providers send people back here. Optional: without it, social login
+   * answers SOCIAL_LOGIN_NOT_CONFIGURED.
+   */
+  PUBLIC_API_URL: optional(z.url().transform((v) => v.replace(/\/+$/, ''))),
+  /** Social login keys, a pair per provider. Server only. A provider without both is off. */
+  GOOGLE_CLIENT_ID: optional(z.string().min(1)),
+  GOOGLE_CLIENT_SECRET: optional(z.string().min(1)),
+  FACEBOOK_APP_ID: optional(z.string().min(1)),
+  FACEBOOK_APP_SECRET: optional(z.string().min(1)),
+  TIKTOK_CLIENT_KEY: optional(z.string().min(1)),
+  TIKTOK_CLIENT_SECRET: optional(z.string().min(1)),
+  INSTAGRAM_APP_ID: optional(z.string().min(1)),
+  INSTAGRAM_APP_SECRET: optional(z.string().min(1)),
   /** Public Storage bucket for campaign covers and files. Created on first upload. */
   SUPABASE_STORAGE_BUCKET: z.string().min(1).default('campaign-media'),
   CORS_ORIGINS: z

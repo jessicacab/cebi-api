@@ -22,18 +22,28 @@ export class OnboardingController {
   }
 
   @Get('handles/:handle')
-  @ApiOperation({ summary: 'Check if a creator handle is free' })
-  @ApiOkResponse({ schema: { properties: { available: { type: 'boolean' } } } })
-  async handle(@CurrentUser() user: User, @Param('handle') handle: string) {
-    const clean = handle.trim().replace(/^@+/, '');
-    const valid = /^[a-z0-9._]{2,30}$/i.test(clean);
-    return { available: valid && (await this.onboarding.isHandleAvailable(user, clean)) };
+  @ApiOperation({
+    summary: 'Check a creator handle (sign-up and Edit profile)',
+    description: 'Your own handle counts as available. When not available: the reason, and a free handle close to it.',
+  })
+  @ApiOkResponse({
+    schema: {
+      properties: {
+        handle: { type: 'string', description: 'Lowercase, without "@"' },
+        available: { type: 'boolean' },
+        reason: { type: 'string', nullable: true },
+        suggestion: { type: 'string', nullable: true },
+      },
+    },
+  })
+  handle(@CurrentUser() user: User, @Param('handle') handle: string) {
+    return this.onboarding.checkHandle(user, handle.slice(0, 60));
   }
 
   @Post()
   @ApiOperation({
     summary: 'Finish sign-up (after the code step)',
-    description: 'Errors: ALREADY_ONBOARDED, ROLE_ALREADY_SET, HANDLE_TAKEN, VALIDATION_ERROR.',
+    description: 'Creators without a handle get one made from their name. Errors: ALREADY_ONBOARDED, ROLE_ALREADY_SET, HANDLE_TAKEN, INVALID_HANDLE, VALIDATION_ERROR.',
   })
   @ApiOkResponse({ type: UserDto })
   complete(@CurrentUser() user: User, @Body() dto: CompleteOnboardingDto) {

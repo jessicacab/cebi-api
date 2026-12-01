@@ -101,7 +101,7 @@ export class AuthService {
   }
 
   /** Makes sure the Cebi user exists and is allowed in, then builds the reply. */
-  private async finish(session: AuthSession): Promise<AuthResult> {
+  async finish(session: AuthSession): Promise<AuthResult> {
     const user = await this.users.findOrCreate(session.identity);
     if (user.status === 'SUSPENDED') {
       await this.supabase.signOut(session.accessToken).catch(() => undefined);

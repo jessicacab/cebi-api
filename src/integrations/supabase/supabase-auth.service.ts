@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   createClient,
@@ -9,6 +9,7 @@ import {
 } from '@supabase/supabase-js';
 import { toE164 } from '../../auth/token-verifier.service.js';
 import { contactParams, type Contact } from '../../common/contact.js';
+import { apiError } from '../../common/errors.js';
 import type { Env } from '../../config/env.js';
 import type { AuthIdentity } from '../../modules/users/users.service.js';
 import { knownError, supabaseCode, toApiError } from './supabase-errors.js';
@@ -57,8 +58,9 @@ const toSession = (session: Session | null): AuthSession => {
 
 /**
  * Every call cebi-api makes to Supabase Auth. Uses the publishable key, so
- * Supabase applies the same rules as for a normal app sign-in. A new client
- * is made per call so sessions never leak between requests.
+ * Supabase applies the same rules as for a normal app sign-in; only
+ * `signInAs` (social login) needs the secret key. A new client is made per
+ * call so sessions never leak between requests.
  *
  * Tests replace this class with a fake: they must never reach Supabase.
  */
@@ -66,14 +68,21 @@ const toSession = (session: Session | null): AuthSession => {
 export class SupabaseAuth {
   private readonly url: string;
   private readonly key: string;
+  private readonly secretKey: string | undefined;
 
   constructor(config: ConfigService<Env, true>) {
     this.url = config.get('SUPABASE_URL', { infer: true });
     this.key = config.get('SUPABASE_PUBLISHABLE_KEY', { infer: true });
+    this.secretKey = config.get('SUPABASE_SECRET_KEY', { infer: true });
   }
 
-  private client(): SupabaseClient {
-    return createClient(this.url, this.key, {
+  /** False without the secret key: `signInAs` can't work. */
+  get canSignInAs(): boolean {
+    return !!this.secretKey;
+  }
+
+  private client(key = this.key): SupabaseClient {
+    return createClient(this.url, key, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     });
   }
@@ -173,5 +182,33 @@ export class SupabaseAuth {
     const session = check(await client.auth.verifyOtp(params)).session;
     check(await client.auth.updateUser({ password }));
     return toSession(session);
+  }
+
+  /**
+   * Starts a session for an existing user without their password. Only call
+   * this after proving who they are (social login does). Returns null when
+   * the user is gone, never confirmed their email, or `email` is given and is
+   * not their current one. Never creates a user and sends no email.
+   */
+  async signInAs(authId: string, email?: string): Promise<AuthSession | null> {
+    if (!this.secretKey) {
+      throw apiError(HttpStatus.SERVICE_UNAVAILABLE, 'SOCIAL_LOGIN_NOT_CONFIGURED', "Social login isn't available yet.");
+    }
+    const { admin } = this.client(this.secretKey).auth;
+    const found = await admin.getUserById(authId);
+    if (found.error && (supabaseCode(found.error) === 'user_not_found' || found.error.status === 404)) return null;
+    const { user } = check(found);
+    if (!user?.email || !user.email_confirmed_at) return null;
+    if (email && user.email.toLowerCase() !== email.toLowerCase()) return null;
+
+    // "recovery" and not "magiclink": magiclink creates the user if missing.
+    const link = check(await admin.generateLink({ type: 'recovery', email: user.email }));
+    const verified = await this.client().auth.verifyOtp({ type: 'recovery', token_hash: link.properties!.hashed_token });
+    const session = toSession(check(verified).session);
+    if (session.identity.authId !== authId) {
+      await this.signOut(session.accessToken).catch(() => undefined);
+      throw toApiError(new Error('Supabase signed in a different user'));
+    }
+    return session;
   }
 }

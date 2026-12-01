@@ -7,6 +7,10 @@ import { ResponseInterceptor } from './common/interceptors/response.interceptor.
 import { validateEnv } from './config/env.js';
 import { CampaignsModule } from './modules/campaigns/campaigns.module.js';
 import { ContentTypesModule } from './modules/content-types/content-types.module.js';
+import { FeedModule } from './modules/feed/feed.module.js';
+import { NotificationsRoutesModule } from './modules/notifications/notifications-routes.module.js';
+import { MessagesModule } from './modules/messages/messages.module.js';
+import { CreatorsModule } from './modules/creators/creators.module.js';
 import { AuthRoutesModule } from './modules/auth/auth-routes.module.js';
 import { HealthController } from './modules/health/health.controller.js';
 import { StudioModule } from './modules/studio/studio.module.js';
@@ -32,6 +36,10 @@ import { PrismaModule } from './prisma/prisma.module.js';
     ContentTypesModule,
     CampaignsModule,
     StudioModule,
+    FeedModule,
+    NotificationsRoutesModule,
+    MessagesModule,
+    CreatorsModule,
     // New feature modules go here (campaigns, collabs, payments, ...).
   ],
   controllers: [HealthController],

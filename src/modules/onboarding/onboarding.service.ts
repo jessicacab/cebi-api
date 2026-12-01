@@ -1,7 +1,8 @@
 import { BadRequestException, HttpStatus, Injectable } from '@nestjs/common';
 import { apiError } from '../../common/errors.js';
-import type { User } from '../../generated/prisma/client.js';
+import { Prisma, type User } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { freeHandleFrom, handleBaseFrom, handleProblem, isHandleFree, normalizeHandle } from '../users/creator-handles.js';
 import { UsersService, type Account } from '../users/users.service.js';
 import type { CompleteOnboardingDto } from './dto/onboarding.dto.js';
 import { DEFAULT_CITY } from './onboarding.options.js';
@@ -28,12 +29,21 @@ export class OnboardingService {
     private readonly users: UsersService,
   ) {}
 
-  async isHandleAvailable(user: User, handle: string): Promise<boolean> {
-    const owner = await this.prisma.creatorProfile.findUnique({
-      where: { handle: handle.toLowerCase() },
-      select: { userId: true },
-    });
-    return !owner || owner.userId === user.id;
+  /**
+   * Whether a creator can use a handle: its shape, reserved names and who has
+   * it. When it can't be used, a free one close to it.
+   */
+  async checkHandle(user: User, raw: string) {
+    const handle = normalizeHandle(raw);
+    const problem = handleProblem(handle);
+    if (!problem && (await isHandleFree(this.prisma, handle, user.id))) return { handle, available: true, reason: null, suggestion: null };
+    const base = problem ? handleBaseFrom(handle) : handle;
+    return {
+      handle,
+      available: false,
+      reason: problem ?? 'That handle is already on Cebi',
+      suggestion: await freeHandleFrom(this.prisma, base === 'creator' ? handleBaseFrom(user.name) : base, user.id),
+    };
   }
 
   async complete(user: User, dto: CompleteOnboardingDto): Promise<Account> {
@@ -48,16 +58,20 @@ export class OnboardingService {
     }
     const problems = missingFields(dto);
     if (problems.length) throw new BadRequestException(problems);
-    if (dto.handle && !(await this.isHandleAvailable(user, dto.handle))) {
+    const reason = dto.handle ? handleProblem(dto.handle) : null;
+    if (reason) throw apiError(HttpStatus.BAD_REQUEST, 'INVALID_HANDLE', `${reason}.`);
+    if (dto.handle && !(await isHandleFree(this.prisma, dto.handle, user.id))) {
       throw apiError(HttpStatus.CONFLICT, 'HANDLE_TAKEN', 'That handle is already on Cebi.');
     }
+    // Creators who skip the handle get one made from their name.
+    const handle = dto.role === 'CREATOR' ? (dto.handle ?? (await freeHandleFrom(this.prisma, handleBaseFrom(dto.name)))) : undefined;
 
     const saveProfile =
       dto.role === 'CREATOR'
         ? this.prisma.creatorProfile.create({
             data: {
               userId: user.id,
-              handle: dto.handle,
+              handle,
               city: dto.city,
               platforms: dto.platforms ?? [],
               niches: dto.niches ?? [],
@@ -67,13 +81,21 @@ export class OnboardingService {
             data: { userId: user.id, city: dto.city ?? DEFAULT_CITY, category: dto.category! },
           });
 
-    await this.prisma.$transaction([
-      this.prisma.user.update({
-        where: { id: user.id },
-        data: { name: dto.name, role: dto.role, onboardedAt: new Date() },
-      }),
-      saveProfile,
-    ]);
+    try {
+      await this.prisma.$transaction([
+        this.prisma.user.update({
+          where: { id: user.id },
+          data: { name: dto.name, role: dto.role, onboardedAt: new Date() },
+        }),
+        saveProfile,
+      ]);
+    } catch (e) {
+      // Someone took the handle between the check and the save.
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+        throw apiError(HttpStatus.CONFLICT, 'HANDLE_TAKEN', 'That handle is already on Cebi.');
+      }
+      throw e;
+    }
     return this.users.getAccount(user.id);
   }
 }

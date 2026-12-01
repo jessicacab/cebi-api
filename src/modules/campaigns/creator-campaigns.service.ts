@@ -5,7 +5,8 @@ import { PrismaService } from '../../prisma/prisma.service.js';
 import { BUSINESS_CATEGORIES } from '../onboarding/onboarding.options.js';
 import { cleanMatches, MATCH_SCHEMA, MATCH_SYSTEM, MatchCache, matchPrompt, type MatchCandidate } from './campaign-ai-match.js';
 import { matchFit } from './campaign-match.js';
-import { fromDay, toDay, todayInManila } from './campaign-rules.js';
+import { APPROVED_COUNT, hasRoom, openCampaignWhere } from './campaign-open.js';
+import { fromDay, todayInManila } from './campaign-rules.js';
 import { CARD, toCard, type CardCampaign } from './creator-card.js';
 import type { DiscoverQuery } from './dto/creator-campaign.dto.js';
 
@@ -60,27 +61,31 @@ export class CreatorCampaignsService {
 
   /** Live, open campaigns the creator can still join, newest first (used by the tab and Quick match). */
   private async openFor(creator: User, profile: Profile, query: DiscoverQuery = {}): Promise<CardCampaign[]> {
-    const today = todayInManila();
-    const q = query.q?.trim();
     const rows = await this.prisma.campaign.findMany({
-      where: {
-        status: 'LIVE',
-        applyBy: { gte: toDay(today) },
-        platforms: { hasSome: profile?.platforms ?? [] },
-        applications: { none: { creatorId: creator.id } },
-        ...(query.category && { business: { businessProfile: { category: query.category } } }),
-        ...(q && {
-          OR: [
-            { title: { contains: q, mode: 'insensitive' } },
-            { business: { name: { contains: q, mode: 'insensitive' } } },
-          ],
-        }),
-      },
+      where: openCampaignWhere(creator.id, profile?.platforms ?? [], query),
       include: CARD,
       orderBy: { publishedAt: 'desc' },
       take: 60,
     });
-    return rows.filter((c) => c._count.applications < c.slots);
+    return rows.filter(hasRoom);
+  }
+
+  /**
+   * The category chips: only business categories with at least one campaign
+   * the creator can join right now. Ignores the current filter and search, so
+   * picking a chip never hides the others.
+   */
+  private async openCategories(creator: User, profile: Profile) {
+    const rows = await this.prisma.campaign.findMany({
+      where: openCampaignWhere(creator.id, profile?.platforms ?? []),
+      select: {
+        slots: true,
+        _count: { select: APPROVED_COUNT },
+        business: { select: { businessProfile: { select: { category: true } } } },
+      },
+    });
+    const used = new Set(rows.filter(hasRoom).map((c) => c.business.businessProfile?.category));
+    return BUSINESS_CATEGORIES.filter((c) => used.has(c.id));
   }
 
   /** The simple fit rule's ranking (also the fallback when AI is off or fails). */
@@ -109,7 +114,7 @@ export class CreatorCampaignsService {
     return {
       stats: await this.stats(creator),
       city: profile?.city ?? null,
-      categories: BUSINESS_CATEGORIES,
+      categories: await this.openCategories(creator, profile),
       featured: cards.slice(0, 10),
       endingSoon: cards.filter((c) => c.daysLeft <= 7).sort((a, b) => a.daysLeft - b.daysLeft).slice(0, 5),
       nearYou: city ? cards.filter((c) => c.business.city?.toLowerCase() === city).slice(0, 10) : [],

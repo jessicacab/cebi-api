@@ -158,12 +158,15 @@ describe('Creator campaigns (e2e)', () => {
     const pick = d.forYou.find((x: { campaign: { id: string } }) => x.campaign.id === made.soon);
     expect(pick.reasons).toEqual(['In Testtown', 'Fits your food content', 'You post on TikTok']);
     expect(d.city).toBe('Testtown');
-    expect(d.categories.map((c: { id: string }) => c.id)).toContain('cafe');
+    // Only categories with a campaign she can join: no empty chips like Retail.
+    expect(d.categories.map((c: { id: string }) => c.id)).toEqual(['cafe', 'resort']);
   });
 
   it('filters by business category and search', async () => {
     const resort = await http().get('/v1/campaigns/discover?category=resort').set(as('ella')).expect(200);
     expect(idsOf(resort.body.data.featured)).toEqual([made.resort]);
+    // Picking a chip keeps the other chips.
+    expect(resort.body.data.categories.map((c: { id: string }) => c.id)).toEqual(['cafe', 'resort']);
     const search = await http().get('/v1/campaigns/discover?q=latte%20art').set(as('ella')).expect(200);
     expect(idsOf(search.body.data.featured)).toEqual([made.later]);
     await http().get('/v1/campaigns/discover?category=bakery').set(as('ella')).expect(400);
@@ -258,7 +261,8 @@ describe('Creator campaigns (e2e)', () => {
     // The paid campaign from the last test is done.
     let c = await collabs();
     expect(ids(c.done)).toContain(made.soon);
-    expect(c.summary).toMatchObject({ earned: 1500, campaignsDone: 1 });
+    expect(c.done.find((x: { campaign: { id: string } }) => x.campaign.id === made.soon).earned).toBe(1500);
+    expect(c).not.toHaveProperty('summary');
 
     await http().post(`/v1/campaigns/${made.later}/applications`).set(as('ella')).send({ note: 'Me!' }).expect(201);
     c = await collabs();
@@ -280,7 +284,19 @@ describe('Creator campaigns (e2e)', () => {
     c = await collabs();
     const mine = c.ongoing.find((x: { campaign: { id: string } }) => x.campaign.id === made.later);
     expect(mine).toMatchObject({ done: 0, total: 1, late: false });
-    expect(c.summary.onTheWay).toBe(1500);
+
+    // Search matches the campaign title or the business name, in every list.
+    const find = async (q: string) =>
+      (await http().get('/v1/creator/collabs').query({ q }).set(as('ella')).expect(200)).body.data;
+    let found = await find('latte art');
+    expect(ids(found.ongoing)).toEqual([made.later]);
+    expect(ids(found.done)).toEqual([]);
+    found = await find('kape testtown');
+    expect(ids(found.ongoing)).toEqual([made.later]);
+    expect(ids(found.done)).toContain(made.soon);
+    found = await find('nothing like this');
+    expect([...found.ongoing, ...found.done, ...found.pending, ...found.declined]).toEqual([]);
+    await http().get('/v1/creator/collabs').query({ q: 'x'.repeat(61) }).set(as('ella')).expect(400);
 
     await http()
       .post(`/v1/creator/deliverables/${mine.pieces[0].id}/submit`)

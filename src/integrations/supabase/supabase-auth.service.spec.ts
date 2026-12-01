@@ -70,7 +70,7 @@ describe('SupabaseAuth', () => {
     });
     await new Promise<void>((r) => server.listen(0, r));
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    const values: Record<string, string> = { SUPABASE_URL: url, SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test' };
+    const values: Record<string, string> = { SUPABASE_URL: url, SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test', SUPABASE_SECRET_KEY: 'sb_secret_test' };
     auth = new SupabaseAuth({ get: (k: string) => values[k] } as never);
   });
 
@@ -148,6 +148,46 @@ describe('SupabaseAuth', () => {
     expect(seen[0].body).toMatchObject({ email: 'maya@example.com', token: '123456', type: 'recovery' });
     expect(seen[1]).toMatchObject({ auth: 'Bearer at', body: { password: 'Moonlight#2026' } });
     expect(session.accessToken).toBe('at');
+  });
+
+  describe('signInAs (social login)', () => {
+    const confirmed = { email: 'maya@example.com', email_confirmed_at: '2026-11-07T00:00:00Z' };
+    const path = `GET /admin/users/${AUTH_ID}`;
+
+    it('starts a session without ever creating a user', async () => {
+      replies[path] = [200, user(confirmed)];
+      replies['POST /admin/generate_link'] = [200, { ...user(confirmed), hashed_token: 'hash' }];
+      replies['POST /verify'] = [200, sessionBody()];
+      const session = await auth.signInAs(AUTH_ID, 'Maya@Example.com');
+      expect(session).toMatchObject({ accessToken: 'at', identity: { authId: AUTH_ID } });
+      // "magiclink" would create a missing user; "recovery" does not.
+      expect(seen[1].body).toMatchObject({ type: 'recovery', email: 'maya@example.com' });
+      expect(seen[2].body).toMatchObject({ type: 'recovery', token_hash: 'hash' });
+      // The secret key is only used for the admin calls.
+      expect(seen.map((s) => s.auth)).toEqual([
+        'Bearer sb_secret_test',
+        'Bearer sb_secret_test',
+        'Bearer sb_publishable_test',
+      ]);
+    });
+
+    it('refuses a missing user, an unconfirmed email and a different email', async () => {
+      replies[path] = failure(404, 'user_not_found');
+      expect(await auth.signInAs(AUTH_ID)).toBeNull();
+      replies[path] = [200, user({ email: 'maya@example.com' })];
+      expect(await auth.signInAs(AUTH_ID)).toBeNull();
+      replies[path] = [200, user(confirmed)];
+      expect(await auth.signInAs(AUTH_ID, 'someone@else.com')).toBeNull();
+      expect(seen.every((s) => s.method === 'GET')).toBe(true);
+    });
+
+    it('never returns a session for a different user', async () => {
+      replies[path] = [200, user(confirmed)];
+      replies['POST /admin/generate_link'] = [200, { ...user(confirmed), hashed_token: 'hash' }];
+      replies['POST /verify'] = [200, { ...sessionBody(), user: user({ id: '00000000-0000-4000-8000-000000000000' }) }];
+      replies['POST /logout?scope=local'] = [204, {}];
+      expect((await errorOf(auth.signInAs(AUTH_ID))).code).toBe('AUTH_UNAVAILABLE');
+    });
   });
 
   it('reports Supabase being down as AUTH_UNAVAILABLE', async () => {

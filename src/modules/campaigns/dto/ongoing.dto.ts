@@ -1,6 +1,20 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform } from 'class-transformer';
-import { IsOptional, IsString, IsUrl, MaxLength, MinLength } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayUnique,
+  IsArray,
+  IsBoolean,
+  IsDateString,
+  IsEnum,
+  IsIn,
+  IsOptional,
+  IsString,
+  IsUrl,
+  MaxLength,
+  MinLength,
+  ValidateNested,
+} from 'class-validator';
 import { DeliverableStatus, SocialPlatform } from '../../../generated/prisma/enums.js';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
@@ -92,4 +106,39 @@ export class OngoingCampaignDto {
   @ApiProperty() reviewDrafts: boolean;
   @ApiProperty({ type: OngoingSummaryDto }) summary: OngoingSummaryDto;
   @ApiProperty({ type: [OngoingCreatorDto] }) creators: OngoingCreatorDto[];
+}
+
+/** TikTok's own choices, which TikTok asks apps to show before posting. */
+export class TiktokPostSettingsDto {
+  @ApiProperty({ enum: ['PUBLIC_TO_EVERYONE', 'FOLLOWER_OF_CREATOR', 'MUTUAL_FOLLOW_FRIENDS', 'SELF_ONLY'] })
+  @IsIn(['PUBLIC_TO_EVERYONE', 'FOLLOWER_OF_CREATOR', 'MUTUAL_FOLLOW_FRIENDS', 'SELF_ONLY'])
+  privacy: 'PUBLIC_TO_EVERYONE' | 'FOLLOWER_OF_CREATOR' | 'MUTUAL_FOLLOW_FRIENDS' | 'SELF_ONLY';
+
+  @ApiProperty() @IsBoolean() allowComments: boolean;
+  @ApiProperty() @IsBoolean() allowDuet: boolean;
+  @ApiProperty() @IsBoolean() allowStitch: boolean;
+}
+
+/**
+ * Post an approved piece: always on Cebi (Watch), plus the platforms picked
+ * (none = Cebi only), now (no `at`) or at a set time.
+ */
+export class PostPieceDto {
+  @ApiProperty({ enum: SocialPlatform, isArray: true, description: 'Connected platforms to post to; empty for Cebi only' })
+  @IsArray()
+  @ArrayUnique()
+  @ArrayMaxSize(4)
+  @IsEnum(SocialPlatform, { each: true })
+  platforms: SocialPlatform[];
+
+  @ApiPropertyOptional({ example: '2026-11-14T10:00:00.000Z', description: 'Leave out to post now' })
+  @IsOptional()
+  @IsDateString()
+  at?: string;
+
+  @ApiPropertyOptional({ type: TiktokPostSettingsDto, description: 'Required when TikTok is picked' })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => TiktokPostSettingsDto)
+  tiktok?: TiktokPostSettingsDto;
 }

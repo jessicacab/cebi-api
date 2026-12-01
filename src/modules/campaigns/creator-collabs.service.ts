@@ -1,30 +1,49 @@
 import { Injectable } from '@nestjs/common';
-import type { Prisma, User } from '../../generated/prisma/client.js';
+import type { DeliverableStatus, Prisma, User } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { changesAllowed, isLate } from './campaign-pieces.js';
 import { fromDay, todayInManila } from './campaign-rules.js';
 import { CARD, toCard } from './creator-card.js';
+import type { CollabsQuery } from './dto/creator-campaign.dto.js';
+import { PiecePostingService, postingOf } from './piece-posting.service.js';
 
 const WITH_CAMPAIGN = {
   campaign: { include: CARD },
-  pieces: { orderBy: [{ platform: 'asc' }, { format: 'desc' }, { number: 'asc' }] },
+  pieces: { include: { posts: true }, orderBy: [{ platform: 'asc' }, { format: 'desc' }, { number: 'asc' }] },
 } satisfies Prisma.CampaignApplicationInclude;
 type Collab = Prisma.CampaignApplicationGetPayload<{ include: typeof WITH_CAMPAIGN }>;
 
 /** Approved and either paid, or fully approved with no cash to pay. */
-const isDone = (a: Collab) =>
+export const isDone = (a: Pick<Collab, 'status' | 'paidAt'> & { pieces: { status: DeliverableStatus }[]; campaign: { cashPerCreator: number | null } }) =>
   a.status === 'APPROVED' &&
   (!!a.paidAt || (a.campaign.cashPerCreator === null && a.pieces.length > 0 && a.pieces.every((p) => p.status === 'APPROVED')));
 
 /** The creator's Collabs tab: requests waiting, campaigns they're in, and finished ones. */
 @Injectable()
 export class CreatorCollabsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly posting: PiecePostingService,
+  ) {}
 
-  async collabs(creator: User) {
+  /** Everything in the tab, or only the campaigns whose title or business name match `q`. */
+  async collabs(creator: User, query: CollabsQuery = {}) {
     const today = todayInManila();
+    const q = query.q?.trim();
+    // Posts that should have gone out: read their status first, so the lists show "Posted".
+    await this.posting.refresh({ application: { creatorId: creator.id } });
     const apps = await this.prisma.campaignApplication.findMany({
-      where: { creatorId: creator.id },
+      where: {
+        creatorId: creator.id,
+        ...(q && {
+          campaign: {
+            OR: [
+              { title: { contains: q, mode: 'insensitive' } },
+              { business: { name: { contains: q, mode: 'insensitive' } } },
+            ],
+          },
+        }),
+      },
       include: WITH_CAMPAIGN,
       orderBy: { createdAt: 'desc' },
     });
@@ -61,6 +80,7 @@ export class CreatorCollabsService {
           feedback: p.feedback,
           changesLeft: Math.max(allowed - p.revisionsUsed, 0),
           approvedAt: p.approvedAt,
+          posting: postingOf(p, this.posting.isOurs, a.campaign.contentType.postsOnCreatorAccount),
         }));
         return {
           ...base(a),
@@ -76,14 +96,8 @@ export class CreatorCollabsService {
       });
 
     const done = apps.filter(isDone).map((a) => ({ ...base(a), earned: a.paidAt ? (a.campaign.cashPerCreator ?? 0) : 0 }));
-    const notDone = apps.filter((a) => a.status === 'APPROVED' && !isDone(a));
 
     return {
-      summary: {
-        onTheWay: notDone.reduce((s, a) => s + (a.campaign.cashPerCreator ?? 0), 0),
-        earned: done.reduce((s, d) => s + d.earned, 0),
-        campaignsDone: done.length,
-      },
       pending: apps.filter((a) => a.status === 'PENDING').map(base),
       declined: apps.filter((a) => a.status === 'DECLINED').map(base),
       ongoing,

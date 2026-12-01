@@ -1,9 +1,12 @@
 import { Module } from '@nestjs/common';
 import { ThrottlerModule } from '@nestjs/throttler';
+import { SocialLoginModule } from '../../integrations/social-login/social-login.module.js';
 import { SupabaseModule } from '../../integrations/supabase/supabase.module.js';
 import { UsersModule } from '../users/users.module.js';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
+import { LoginMethodsController, SocialLoginController } from './social-login.controller.js';
+import { SocialLoginService } from './social-login.service.js';
 
 /**
  * The /v1/auth endpoints. (src/auth holds the guards that check tokens on
@@ -15,9 +18,10 @@ import { AuthService } from './auth.service.js';
     // than one API instance, or each instance counts separately.
     ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 20 }]),
     SupabaseModule,
+    SocialLoginModule,
     UsersModule,
   ],
-  controllers: [AuthController],
-  providers: [AuthService],
+  controllers: [AuthController, SocialLoginController, LoginMethodsController],
+  providers: [AuthService, SocialLoginService],
 })
 export class AuthRoutesModule {}

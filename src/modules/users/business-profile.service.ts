@@ -6,17 +6,11 @@ import { FileStorage } from '../../integrations/supabase/file-storage.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { cleanLandline, cleanMobile, cleanText, mergeSocials } from './business-profile-rules.js';
 import type { UpdateBusinessProfileDto } from './dto/business-profile.dto.js';
+import { IMAGE_MAX_BYTES, IMAGE_TYPES, type UploadedImage } from './profile-images.js';
 import { UsersService } from './users.service.js';
 
-/** An uploaded image kept in memory (multer). */
-export interface UploadedLogo {
-  buffer: Buffer;
-  mimetype: string;
-  size: number;
-}
-
-export const LOGO_MAX_BYTES = 2 * 1024 * 1024;
-const LOGO_TYPES: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
+export type UploadedLogo = UploadedImage;
+export const LOGO_MAX_BYTES = IMAGE_MAX_BYTES;
 
 /**
  * The business's own logo file. Motion end cards and posters use this real
@@ -83,7 +77,7 @@ export class BusinessProfileService {
   /** Saves a new logo and removes the old file. Returns the account. */
   async setLogo(business: User, file?: UploadedLogo) {
     if (!file) throw new BadRequestException(['file is required']);
-    const ext = LOGO_TYPES[file.mimetype];
+    const ext = IMAGE_TYPES[file.mimetype];
     if (!ext) throw apiError(HttpStatus.UNSUPPORTED_MEDIA_TYPE, 'UNSUPPORTED_FILE', 'Use a PNG, JPEG or WebP logo.');
     const profile = await this.profile(business);
     // A new name each time, so phones never show a cached old logo.

@@ -1,7 +1,11 @@
 import { Module } from '@nestjs/common';
+import { SocialModule } from '../../integrations/social/social.module.js';
 import { AiModule } from '../../integrations/openai/ai.module.js';
 import { SupabaseModule } from '../../integrations/supabase/supabase.module.js';
-import { BusinessApplicationsController, CreatorApplicationsController } from './campaign-applications.controller.js';
+import { NotificationsModule } from '../notifications/notifications.module.js';
+import { MessagesModule } from '../messages/messages.module.js';
+import { BusinessApplicationsController, BusinessInvitesController, CreatorApplicationsController } from './campaign-applications.controller.js';
+import { CampaignInvitesService } from './campaign-invites.service.js';
 import { CampaignApplicationsService } from './campaign-applications.service.js';
 import { CampaignSuggestionsService } from './campaign-suggestions.service.js';
 import { BusinessDeliverablesController, CreatorDeliverablesController } from './campaign-deliverables.controller.js';
@@ -11,14 +15,16 @@ import { CreatorCampaignsController } from './creator-campaigns.controller.js';
 import { CreatorCampaignsService } from './creator-campaigns.service.js';
 import { CreatorCollabsService } from './creator-collabs.service.js';
 import { CampaignsService } from './campaigns.service.js';
+import { PiecePostingService } from './piece-posting.service.js';
 
 @Module({
-  imports: [SupabaseModule, AiModule],
+  imports: [SupabaseModule, AiModule, SocialModule, NotificationsModule, MessagesModule],
   controllers: [
     // Before BusinessCampaignsController so /business/campaigns/ongoing is not read as an :id.
     BusinessDeliverablesController,
     BusinessCampaignsController,
     BusinessApplicationsController,
+    BusinessInvitesController,
     CreatorApplicationsController,
     CreatorCampaignsController,
     CreatorDeliverablesController,
@@ -27,10 +33,13 @@ import { CampaignsService } from './campaigns.service.js';
   providers: [
     CampaignsService,
     CampaignApplicationsService,
+    CampaignInvitesService,
     CampaignDeliverablesService,
     CreatorCampaignsService,
     CreatorCollabsService,
     CampaignSuggestionsService,
+    PiecePostingService,
   ],
+  exports: [PiecePostingService],
 })
 export class CampaignsModule {}

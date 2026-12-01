@@ -34,7 +34,7 @@ export class CompleteOnboardingDto {
   @MaxLength(80)
   name: string;
 
-  @ApiPropertyOptional({ example: 'mayaeats', description: 'Creators: main handle, with or without "@"' })
+  @ApiPropertyOptional({ example: 'mayaeats', description: 'Creators: Cebi handle, with or without "@". Left out, one is made from the name.' })
   @IsOptional()
   @Transform(({ value }) => (typeof value === 'string' ? value.trim().replace(/^@+/, '').toLowerCase() : value))
   @Matches(/^[a-z0-9._]{2,30}$/, {

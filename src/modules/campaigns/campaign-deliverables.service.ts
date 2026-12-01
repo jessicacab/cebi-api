@@ -5,6 +5,9 @@ import { PrismaService } from '../../prisma/prisma.service.js';
 import { changesAllowed, isLate } from './campaign-pieces.js';
 import { fromDay, todayInManila } from './campaign-rules.js';
 import type { RequestChangesDto, SubmitPieceDto } from './dto/ongoing.dto.js';
+import { captionChecks } from '../studio/studio-plan.js';
+import { PiecePostingService, postingOf } from './piece-posting.service.js';
+import { NotificationEvents } from '../notifications/notification-events.js';
 
 const ONGOING = {
   contentType: true,
@@ -13,14 +16,14 @@ const ONGOING = {
     orderBy: { decidedAt: 'asc' },
     include: {
       creator: { include: { creatorProfile: true } },
-      pieces: { orderBy: [{ platform: 'asc' }, { format: 'desc' }, { number: 'asc' }] },
+      pieces: { include: { posts: true }, orderBy: [{ platform: 'asc' }, { format: 'desc' }, { number: 'asc' }] },
     },
   },
 } satisfies Prisma.CampaignInclude;
 type OngoingCampaign = Prisma.CampaignGetPayload<{ include: typeof ONGOING }>;
 
 /** A live campaign with its approved creators, their checklists and the numbers the Ongoing tab shows. */
-const toOngoing = (c: OngoingCampaign, today: string) => {
+const toOngoing = (c: OngoingCampaign, today: string, isOurs: (url: string) => boolean) => {
   const contentDue = fromDay(c.contentDue);
   const allowed = changesAllowed(c);
   const creators = c.applications.map((a) => {
@@ -42,6 +45,7 @@ const toOngoing = (c: OngoingCampaign, today: string) => {
       revisionsUsed: p.revisionsUsed,
       changesLeft: Math.max(allowed - p.revisionsUsed, 0),
       approvedAt: p.approvedAt,
+      posting: postingOf(p, isOurs, c.contentType.postsOnCreatorAccount),
     }));
     const done = pieces.filter((p) => p.status === 'APPROVED').length;
     return {
@@ -90,25 +94,89 @@ const toOngoing = (c: OngoingCampaign, today: string) => {
 /** After approval: creators send their content, the business reviews it and marks creators paid. */
 @Injectable()
 export class CampaignDeliverablesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly posting: PiecePostingService,
+    private readonly notify: NotificationEvents,
+  ) {}
 
   /** The business's live campaigns, newest first, for the Ongoing tab. */
   async ongoing(business: User) {
+    await this.posting.refresh({ campaign: { businessId: business.id } });
     const campaigns = await this.prisma.campaign.findMany({
       where: { businessId: business.id, status: 'LIVE' },
       include: ONGOING,
       orderBy: { publishedAt: 'desc' },
     });
     const today = todayInManila();
-    return campaigns.map((c) => toOngoing(c, today));
+    return campaigns.map((c) => toOngoing(c, today, this.posting.isOurs));
+  }
+
+  /**
+   * One piece for the business's Review screen: the content (a file plays in
+   * the app, a link opens outside), the creator, the brief to check it
+   * against, and which caption must-haves are there.
+   */
+  async review(business: User, pieceId: string) {
+    const p = await this.prisma.creatorDeliverable.findFirst({
+      where: { id: pieceId, campaign: { businessId: business.id } },
+      include: { posts: true, campaign: { include: { contentType: true } }, application: { include: { creator: { include: { creatorProfile: true } } } } },
+    });
+    if (!p) throw new NotFoundException('Not found');
+    const c = p.campaign;
+    const caption = p.caption ?? '';
+    const contentDue = fromDay(c.contentDue);
+    return {
+      id: p.id,
+      format: p.format,
+      platform: p.platform,
+      number: p.number,
+      minSeconds: p.minSeconds,
+      maxSeconds: p.maxSeconds,
+      status: p.status,
+      late: isLate(p.status, contentDue, todayInManila()),
+      contentUrl: p.contentUrl,
+      /** FILE: sent from Studio, plays in the app. LINK: a post or a shared folder, opens outside. */
+      contentKind: p.contentUrl ? (this.posting.isOurs(p.contentUrl) ? 'FILE' : 'LINK') : null,
+      caption: p.caption,
+      originalUrl: p.originalUrl,
+      aiEnhanced: p.aiEnhanced,
+      submittedAt: p.submittedAt,
+      feedback: p.feedback,
+      changesLeft: Math.max(changesAllowed(c) - p.revisionsUsed, 0),
+      approvedAt: p.approvedAt,
+      posting: postingOf(p, this.posting.isOurs, c.contentType.postsOnCreatorAccount),
+      creator: {
+        id: p.application.creator.id,
+        name: p.application.creator.name,
+        handle: p.application.creator.creatorProfile?.handle ?? null,
+        avatarUrl: p.application.creator.avatarUrl,
+      },
+      campaign: {
+        id: c.id,
+        title: c.title,
+        contentTypeName: c.contentType.name,
+        postsOnCreatorAccount: c.contentType.postsOnCreatorAccount,
+        contentDue,
+        hashtags: c.hashtags,
+        mentions: c.mentions,
+        tagBusiness: c.tagBusiness,
+        talkingPoints: c.talkingPoints,
+        avoid: c.avoid,
+        link: c.link,
+      },
+      /** Hashtags, mentions and the link or code the caption needs, and whether each is there. */
+      checks: captionChecks(caption, { hashtags: c.hashtags, mentions: c.mentions, link: c.link }),
+    };
   }
 
   async approve(business: User, pieceId: string) {
     await this.submittedPiece(business, pieceId);
-    await this.prisma.creatorDeliverable.updateMany({
+    const { count } = await this.prisma.creatorDeliverable.updateMany({
       where: { id: pieceId, status: 'SUBMITTED' },
       data: { status: 'APPROVED', approvedAt: new Date() },
     });
+    if (count) await this.notify.pieceReviewed(pieceId);
     return { ok: true };
   }
 
@@ -118,10 +186,11 @@ export class CampaignDeliverablesService {
     if (piece.revisionsUsed >= changesAllowed(piece.campaign)) {
       throw apiError(HttpStatus.CONFLICT, 'CHANGES_LIMIT_REACHED', 'You already used all the change requests for this piece.');
     }
-    await this.prisma.creatorDeliverable.updateMany({
+    const { count } = await this.prisma.creatorDeliverable.updateMany({
       where: { id: pieceId, status: 'SUBMITTED' },
       data: { status: 'CHANGES_REQUESTED', feedback: dto.feedback, revisionsUsed: { increment: 1 } },
     });
+    if (count) await this.notify.pieceReviewed(pieceId);
     return { ok: true };
   }
 
@@ -140,6 +209,7 @@ export class CampaignDeliverablesService {
       throw apiError(HttpStatus.CONFLICT, 'NOT_ALL_APPROVED', 'Approve all their content before marking them paid.');
     }
     await this.prisma.campaignApplication.update({ where: { id: applicationId }, data: { paidAt: new Date() } });
+    await this.notify.creatorPaid(applicationId);
     return { ok: true };
   }
 
@@ -163,8 +233,11 @@ export class CampaignDeliverablesService {
         originalUrl: dto.originalUrl ?? null,
         aiEnhanced: !!dto.originalUrl,
         submittedAt: new Date(),
+        // Kept from the first send, so a fixed version doesn't count as late.
+        ...(!piece.firstSubmittedAt && { firstSubmittedAt: new Date() }),
       },
     });
+    await this.notify.pieceSubmitted(pieceId);
     return { ok: true };
   }
 

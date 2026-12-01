@@ -1,11 +1,12 @@
 import type { Prisma } from '../../generated/prisma/client.js';
+import { APPROVED_COUNT } from './campaign-open.js';
 import { fromDay } from './campaign-rules.js';
 
 /** What to load for a campaign card a creator sees. */
 export const CARD = {
   contentType: true,
   business: { include: { businessProfile: true } },
-  _count: { select: { applications: { where: { status: 'APPROVED' } } } },
+  _count: { select: APPROVED_COUNT },
 } satisfies Prisma.CampaignInclude;
 export type CardCampaign = Prisma.CampaignGetPayload<{ include: typeof CARD }>;
 

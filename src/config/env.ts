@@ -45,7 +45,7 @@ const envSchema = z.object({
   OPENAI_MODEL: z.string().min(1).default('gpt-6.1-terra'),
   /** Model for Enhance (photo edits). gpt-image-2.5-flare is fast; gpt-image-2.5-sunburst is the most precise. */
   OPENAI_IMAGE_MODEL: z.string().min(1).default('gpt-image-2.5-flare'),
-  /** AI text uses (suggestions, Studio plans, captions) each user may make per day (keeps the bill in check). */
+  /** Free campaign basics (suggestions, Studio plans, captions, subtitles) each user may use per day (keeps the bill in check). */
   AI_DAILY_LIMIT: z.coerce.number().int().min(0).default(40),
   /** Photo enhancements each user may ask for per day (each makes 2 images, the costly part). */
   AI_IMAGE_DAILY_LIMIT: z.coerce.number().int().min(0).default(10),
@@ -55,6 +55,17 @@ const envSchema = z.object({
   OPENAI_TRANSCRIBE_MODEL: z.string().min(1).default('whisper-1'),
   /** AI clips each user may make per day (video costs per second, the most costly AI here). */
   AI_VIDEO_DAILY_LIMIT: z.coerce.number().int().min(0).default(3),
+  /** AI credits per Manila calendar month on the Free plan (cebi-payments skill, "Subscription plans"). */
+  AI_CREDITS_FREE: z.coerce.number().int().min(0).default(50),
+  /** AI credits per month on Pro. */
+  AI_CREDITS_PRO: z.coerce.number().int().min(0).default(500),
+  /**
+   * The Authorization header RevenueCat sends with its webhook (set in its
+   * dashboard). Server only. Optional: without it the webhook answers 503.
+   */
+  REVENUECAT_WEBHOOK_SECRET: optional(z.string().min(16)),
+  /** The RevenueCat entitlement id that means Pro. */
+  REVENUECAT_ENTITLEMENT: z.string().min(1).default('pro'),
   /** Longest video Studio will polish, in seconds (longer files may pass the 50 MB storage limit). */
   VIDEO_MAX_SECONDS: z.coerce.number().int().min(5).max(600).default(90),
   /**

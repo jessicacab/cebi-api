@@ -2,8 +2,8 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { apiError } from '../../common/errors.js';
 import type { User } from '../../generated/prisma/client.js';
 import { AiClient } from '../../integrations/openai/ai-client.js';
-import { AiUsage } from '../../integrations/openai/ai-usage.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { AiCredits } from '../plans/ai-credits.service.js';
 import { BUSINESS_CATEGORIES } from '../onboarding/onboarding.options.js';
 import { cleanSuggestions, SUGGEST_SCHEMA, SUGGEST_SYSTEM, suggestPrompt } from './campaign-suggestions.js';
 import type { SuggestDto } from './dto/suggest.dto.js';
@@ -16,14 +16,15 @@ export class CampaignSuggestionsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly ai: AiClient,
-    private readonly usage: AiUsage,
+    private readonly credits: AiCredits,
   ) {}
 
   async suggest(business: User, dto: SuggestDto) {
     if (!this.ai.enabled) {
       throw apiError(HttpStatus.SERVICE_UNAVAILABLE, 'AI_NOT_CONFIGURED', 'AI suggestions are not set up yet.');
     }
-    this.usage.take(business.id);
+    // Writing a campaign is a campaign basic: free, with a daily limit.
+    await this.credits.spend(business.id, 'SUGGESTION', { free: true });
     const [profile, type] = await Promise.all([
       this.prisma.businessProfile.findUnique({ where: { userId: business.id } }),
       dto.contentTypeId ? this.prisma.contentType.findUnique({ where: { id: dto.contentTypeId } }) : null,

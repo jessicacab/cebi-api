@@ -4,6 +4,7 @@ import { AiModule } from '../../integrations/openai/ai.module.js';
 import { SupabaseModule } from '../../integrations/supabase/supabase.module.js';
 import { NotificationsModule } from '../notifications/notifications.module.js';
 import { MessagesModule } from '../messages/messages.module.js';
+import { PlansModule } from '../plans/plans.module.js';
 import { BusinessApplicationsController, BusinessInvitesController, CreatorApplicationsController } from './campaign-applications.controller.js';
 import { CampaignInvitesService } from './campaign-invites.service.js';
 import { CampaignApplicationsService } from './campaign-applications.service.js';
@@ -18,7 +19,7 @@ import { CampaignsService } from './campaigns.service.js';
 import { PiecePostingService } from './piece-posting.service.js';
 
 @Module({
-  imports: [SupabaseModule, AiModule, SocialModule, NotificationsModule, MessagesModule],
+  imports: [SupabaseModule, AiModule, SocialModule, NotificationsModule, MessagesModule, PlansModule],
   controllers: [
     // Before BusinessCampaignsController so /business/campaigns/ongoing is not read as an :id.
     BusinessDeliverablesController,

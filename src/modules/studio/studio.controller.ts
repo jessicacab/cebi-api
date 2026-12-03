@@ -11,7 +11,7 @@ import { StudioMotionService } from './studio-motion.service.js';
 import { StudioVideoService, VIDEO_UPLOAD_MAX_BYTES, type UploadedVideo } from './studio-video.service.js';
 import { PHOTO_MAX_BYTES, StudioService, type UploadedPhoto } from './studio.service.js';
 
-const AI_ERRORS = 'Errors: AI_NOT_CONFIGURED (503), AI_LIMIT_REACHED (429), AI_UNAVAILABLE (502), NOT_FOUND.';
+const AI_ERRORS = 'Errors: AI_NOT_CONFIGURED (503), AI_LIMIT_REACHED (429), OUT_OF_CREDITS (402), AI_UNAVAILABLE (502), NOT_FOUND.';
 
 /** Mobile app, creator: Cebi Studio for a piece they owe. */
 @ApiTags('Studio')
@@ -54,7 +54,7 @@ export class CreatorStudioController {
   @HttpCode(200)
   @ApiOperation({
     summary: 'A short AI clip from my real product photo (ad-style campaigns only, labelled AI-generated). Runs as a job',
-    description: 'Errors: AI_NOT_CONFIGURED, ANIMATE_NOT_ALLOWED, AI_LIMIT_REACHED, VALIDATION_ERROR, NOT_FOUND.',
+    description: 'Errors: AI_NOT_CONFIGURED, ANIMATE_NOT_ALLOWED, AI_LIMIT_REACHED, OUT_OF_CREDITS, VALIDATION_ERROR, NOT_FOUND.',
   })
   @ApiOkResponse({ schema: { type: 'object' } })
   animate(@CurrentUser() user: User, @Body() dto: AnimateDto) {
@@ -65,7 +65,7 @@ export class CreatorStudioController {
   @HttpCode(200)
   @ApiOperation({
     summary: 'Moving ad from my photo: 3 motion design variations (storyboards first, then videos). No AI generation. Runs as a job',
-    description: 'Words: 1 to 4, from the campaign or typed by the creator. Errors: MOTION_BUSY, VALIDATION_ERROR, NOT_FOUND.',
+    description: 'Words: 1 to 4, from the campaign or typed by the creator. Costs 2 AI credits (redo is free). Errors: MOTION_BUSY, OUT_OF_CREDITS, VALIDATION_ERROR, NOT_FOUND.',
   })
   @ApiOkResponse({ schema: { type: 'object' } })
   startMotion(@CurrentUser() user: User, @Body() dto: MotionDto) {

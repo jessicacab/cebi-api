@@ -3,10 +3,10 @@ import { z } from 'zod';
 import { apiError } from '../../common/errors.js';
 import type { User } from '../../generated/prisma/client.js';
 import { AiClient } from '../../integrations/openai/ai-client.js';
-import { AiUsage } from '../../integrations/openai/ai-usage.js';
 import { FileStorage } from '../../integrations/supabase/file-storage.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { BUSINESS_CATEGORIES } from '../onboarding/onboarding.options.js';
+import { AiCredits } from '../plans/ai-credits.service.js';
 import { CLIP_MOTIONS } from './animate.js';
 import { ENHANCE_STYLES, enhancePrompt, levelFor, sizeFor, stylesFor, type EnhanceLevel } from './enhance.js';
 import type { CaptionDto, CheckCaptionDto, EnhanceDto, PlanDto } from './dto/studio.dto.js';
@@ -49,7 +49,7 @@ export class StudioService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly ai: AiClient,
-    private readonly usage: AiUsage,
+    private readonly credits: AiCredits,
     private readonly storage: FileStorage,
   ) {}
 
@@ -104,21 +104,21 @@ export class StudioService {
     if (!stylesFor(level).some((s) => s.id === style.id)) {
       throw apiError(HttpStatus.BAD_REQUEST, 'STYLE_NOT_ALLOWED', 'This campaign only allows light fixes, so the product looks the way it really is.');
     }
-    this.usage.take(user.id, 'image');
-
-    const stamp = Date.now();
-    const folder = `enhance/${user.id}`;
-    const originalUrl = await this.storage.upload(`${folder}/${stamp}-original.${ext}`, file.buffer, file.mimetype);
-    const images = await this.ai.editImage({
-      image: file.buffer,
-      mimeType: file.mimetype,
-      prompt: enhancePrompt(style),
-      n: 2,
-      size: sizeFor(dto.purpose ?? 'post'),
-      userId: user.id,
+    return this.credits.run(user.id, 'ENHANCE', { units: 2 }, async () => {
+      const stamp = Date.now();
+      const folder = `enhance/${user.id}`;
+      const originalUrl = await this.storage.upload(`${folder}/${stamp}-original.${ext}`, file.buffer, file.mimetype);
+      const images = await this.ai.editImage({
+        image: file.buffer,
+        mimeType: file.mimetype,
+        prompt: enhancePrompt(style),
+        n: 2,
+        size: sizeFor(dto.purpose ?? 'post'),
+        userId: user.id,
+      });
+      const urls = await Promise.all(images.map((img, i) => this.storage.upload(`${folder}/${stamp}-${style.id}-${i + 1}.jpg`, img, 'image/jpeg')));
+      return { level, style: style.id, label: 'AI-enhanced', originalUrl, images: urls };
     });
-    const urls = await Promise.all(images.map((img, i) => this.storage.upload(`${folder}/${stamp}-${style.id}-${i + 1}.jpg`, img, 'image/jpeg')));
-    return { level, style: style.id, label: 'AI-enhanced', originalUrl, images: urls };
   }
 
   /** Saves a creator's own photo for a piece (no AI), so it can be sent as is. */
@@ -135,9 +135,9 @@ export class StudioService {
   async plan(creator: User, dto: PlanDto) {
     this.requireAi();
     const piece = await this.myPiece(creator, dto.pieceId);
-    this.usage.take(creator.id);
     const c = piece.campaign;
-    const raw = await this.ai.json({
+    // Campaign basics are free on a campaign piece (daily limit only).
+    const raw = await this.credits.run(creator.id, 'PLAN', { free: true }, () => this.ai.json({
       name: 'studio_plan',
       system: PLAN_SYSTEM,
       user: planPrompt({
@@ -156,7 +156,7 @@ export class StudioService {
       }),
       schema: PLAN_SCHEMA,
       maxOutputTokens: 1500,
-    });
+    }));
     const plan = cleanPlan(raw);
     if (!plan) throw apiError(HttpStatus.BAD_GATEWAY, 'AI_UNAVAILABLE', "AI couldn't plan this right now. Try again.");
     const caption = withRequired(plan.caption, rulesOf(piece));
@@ -167,9 +167,8 @@ export class StudioService {
   async caption(creator: User, dto: CaptionDto) {
     this.requireAi();
     const piece = await this.myPiece(creator, dto.pieceId);
-    this.usage.take(creator.id);
     const c = piece.campaign;
-    const raw = await this.ai.json({
+    const raw = await this.credits.run(creator.id, 'CAPTION', { free: true }, () => this.ai.json({
       name: 'caption',
       system: PLAN_SYSTEM,
       user: [
@@ -183,7 +182,7 @@ export class StudioService {
         .join('\n'),
       schema: { type: 'object', properties: { caption: { type: 'string' } }, required: ['caption'], additionalProperties: false },
       maxOutputTokens: 500,
-    });
+    }));
     const parsed = z.object({ caption: z.string() }).safeParse(raw);
     if (!parsed.success || !parsed.data.caption.trim()) {
       throw apiError(HttpStatus.BAD_GATEWAY, 'AI_UNAVAILABLE', "AI couldn't write a caption right now. Try again.");

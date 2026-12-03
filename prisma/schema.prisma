@@ -57,6 +57,9 @@ model User {
   /// Google, Facebook, TikTok or Instagram accounts this user can log in with.
   loginIdentities LoginIdentity[]
   loginAttempts   SocialLoginAttempt[]
+  /// Pro plan, when they have one (no row means Free).
+  subscription    Subscription?
+  aiUses          AiUse[]
 
   @@index([email])
   @@index([phone])
@@ -645,4 +648,72 @@ model ShortlistedCreator {
 
   @@id([businessId, creatorId])
   @@map("shortlisted_creators")
+}
+
+/// Free or Pro (cebi-payments skill, "Subscription plans").
+enum PlanTier {
+  FREE
+  PRO
+}
+
+/// Who gave the plan: a store purchase (through RevenueCat) or the Cebi team.
+enum PlanSource {
+  APP_STORE
+  PLAY_STORE
+  ADMIN
+  OTHER
+}
+
+/// A user's Pro plan. No row means Free. Pro counts while `expiresAt` is in
+/// the future, or forever when an admin gave it without an end.
+model Subscription {
+  userId      String     @id @map("user_id") @db.Uuid
+  tier        PlanTier
+  source      PlanSource
+  /// Store product id (for example cebi_creator_pro_monthly).
+  productId   String?    @map("product_id")
+  expiresAt   DateTime?  @map("expires_at")
+  /// False once they cancel; Pro still lasts until `expiresAt`.
+  willRenew   Boolean    @default(true) @map("will_renew")
+  /// The newest RevenueCat event applied, so repeats and late events are ignored.
+  lastEventId String?    @map("last_event_id")
+  lastEventAt DateTime?  @map("last_event_at")
+  createdAt   DateTime   @default(now()) @map("created_at")
+  updatedAt   DateTime   @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("subscriptions")
+}
+
+/// What an AI use was for.
+enum AiAction {
+  SUGGESTION
+  PLAN
+  CAPTION
+  SUBTITLES
+  ENHANCE
+  MOTION
+  CLIP
+}
+
+/// One AI use. Credits used this month are the sum of `credits` (refunded
+/// rows don't count). Campaign basics are stored with 0 credits so their
+/// daily limit and real cost can still be counted.
+model AiUse {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  action     AiAction
+  credits    Int
+  /// Size of the work for cost tracking: images made, or seconds of AI video.
+  units      Int       @default(1)
+  /// Set when the work failed and the credits were given back.
+  refundedAt DateTime? @map("refunded_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
+  @@map("ai_uses")
 }

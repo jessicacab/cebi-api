@@ -7,9 +7,9 @@ import type { Env } from '../../config/env.js';
 import type { MediaJob, User } from '../../generated/prisma/client.js';
 import { VideoTools } from '../../integrations/media/video-tools.js';
 import { AiClient } from '../../integrations/openai/ai-client.js';
-import { AiUsage } from '../../integrations/openai/ai-usage.js';
 import { FileStorage } from '../../integrations/supabase/file-storage.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { AiCredits } from '../plans/ai-credits.service.js';
 import { animatePrompt, CLIP_MOTIONS } from './animate.js';
 import type { AnimateDto, PolishDto } from './dto/video.dto.js';
 import { levelFor } from './enhance.js';
@@ -58,7 +58,7 @@ export class StudioVideoService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly ai: AiClient,
-    private readonly usage: AiUsage,
+    private readonly credits: AiCredits,
     private readonly storage: FileStorage,
     private readonly video: VideoTools,
     config: ConfigService<Env, true>,
@@ -83,8 +83,11 @@ export class StudioVideoService implements OnModuleInit {
     });
   }
 
-  /** Runs the work after the request returns; the job records how it went. */
-  private runInBackground(jobId: string, work: () => Promise<string>, cleanup?: () => Promise<void>, input?: string) {
+  /**
+   * Runs the work after the request returns; the job records how it went.
+   * `useId` is the AI use to refund if the job fails.
+   */
+  private runInBackground(jobId: string, work: () => Promise<string>, cleanup?: () => Promise<void>, input?: string, useId?: string) {
     void (async () => {
       try {
         await this.prisma.mediaJob.update({ where: { id: jobId }, data: { status: 'RUNNING' } });
@@ -96,6 +99,7 @@ export class StudioVideoService implements OnModuleInit {
           error instanceof Error && 'getResponse' in error ? error.message : 'Something went wrong with this video. Please try again.';
         const message = this.debug && friendly !== detail ? `${friendly} [dev: ${detail.slice(-400)}]` : friendly;
         this.logger.warn(`Job ${jobId} failed: ${detail}`);
+        if (useId) await this.credits.refund(useId);
         if (this.debug && input) await this.keepFailedInput(jobId, input);
         await this.prisma.mediaJob.update({ where: { id: jobId }, data: { status: 'FAILED', error: message } }).catch(() => undefined);
       } finally {
@@ -128,7 +132,8 @@ export class StudioVideoService implements OnModuleInit {
       }
       // Subtitles need AI (speech to text); without it the rest still works.
       const subtitles = dto.subtitles !== false && this.ai.enabled;
-      if (subtitles) this.usage.take(creator.id);
+      // Subtitles on a campaign piece are a campaign basic: free, with a daily limit.
+      const useId = subtitles ? await this.credits.spend(creator.id, 'SUBTITLES', { free: true }) : undefined;
       const job = await this.prisma.mediaJob.create({
         data: { userId: creator.id, pieceId: dto.pieceId, kind: 'POLISH', options: { look: dto.look, fit: dto.fit, subtitles } },
       });
@@ -145,6 +150,7 @@ export class StudioVideoService implements OnModuleInit {
         },
         removeUpload,
         file.path,
+        useId,
       );
       return toView(job);
     } catch (error) {
@@ -165,15 +171,27 @@ export class StudioVideoService implements OnModuleInit {
       throw new BadRequestException(['imageUrl must be a photo you added or enhanced in Cebi']);
     }
     const motion = CLIP_MOTIONS.find((m) => m.id === dto.motion)!;
-    this.usage.take(creator.id, 'video');
-    const job = await this.prisma.mediaJob.create({
-      data: { userId: creator.id, pieceId: piece.id, kind: 'ANIMATE', inputUrl: dto.imageUrl, options: { motion: motion.id, seconds: dto.seconds ?? '4' } },
-    });
-    this.runInBackground(job.id, async () => {
-      const photo = await this.video.frameForClip(await this.storage.download(dto.imageUrl));
-      const clip = await this.ai.generateVideo({ image: photo, prompt: animatePrompt(motion), seconds: dto.seconds ?? '4', userId: creator.id });
-      return this.storage.upload(`videos/${creator.id}/${job.id}-ai.mp4`, clip, 'video/mp4');
-    });
+    const seconds = dto.seconds ?? '4';
+    const useId = await this.credits.spend(creator.id, 'CLIP', { seconds: Number(seconds) });
+    const job = await this.prisma.mediaJob
+      .create({
+        data: { userId: creator.id, pieceId: piece.id, kind: 'ANIMATE', inputUrl: dto.imageUrl, options: { motion: motion.id, seconds } },
+      })
+      .catch(async (error: unknown) => {
+        await this.credits.refund(useId);
+        throw error;
+      });
+    this.runInBackground(
+      job.id,
+      async () => {
+        const photo = await this.video.frameForClip(await this.storage.download(dto.imageUrl));
+        const clip = await this.ai.generateVideo({ image: photo, prompt: animatePrompt(motion), seconds, userId: creator.id });
+        return this.storage.upload(`videos/${creator.id}/${job.id}-ai.mp4`, clip, 'video/mp4');
+      },
+      undefined,
+      undefined,
+      useId,
+    );
     return toView(job);
   }
 

@@ -7,6 +7,7 @@ import { MotionStudio, type MotionRequest } from '../../integrations/media/motio
 import { MOTION_SET } from '../../integrations/media/motion/templates/index.js';
 import { FileStorage } from '../../integrations/supabase/file-storage.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { AiCredits } from '../plans/ai-credits.service.js';
 import type { MotionDto, RedoVariantDto } from './dto/video.dto.js';
 import { motionDefaults } from './motion-words.js';
 import { findMyPiece } from './studio-pieces.js';
@@ -52,6 +53,7 @@ export class StudioMotionService {
     private readonly prisma: PrismaService,
     private readonly storage: FileStorage,
     private readonly motion: MotionStudio,
+    private readonly credits: AiCredits,
     config: ConfigService<Env, true>,
   ) {
     this.debug = config.get('NODE_ENV', { infer: true }) === 'development';
@@ -84,6 +86,8 @@ export class StudioMotionService {
       logoUrl: piece.campaign.business.businessProfile?.logoUrl ?? null,
     };
     const variants: MotionVariant[] = MOTION_SET.map((v) => ({ ...v, status: 'QUEUED', storyboardUrl: null, outputUrl: null, error: null }));
+    // One moving ad (all 3 variations) costs credits once; redoing one variation is free.
+    const useId = await this.credits.spend(creator.id, 'MOTION');
     const job = await this.prisma.mediaJob.create({
       data: {
         userId: creator.id,
@@ -93,8 +97,11 @@ export class StudioMotionService {
         options: options as unknown as Prisma.InputJsonValue,
         variants: variants as unknown as Prisma.InputJsonValue,
       },
+    }).catch(async (error: unknown) => {
+      await this.credits.refund(useId);
+      throw error;
     });
-    this.run(job, variants.map((v) => v.key));
+    this.run(job, variants.map((v) => v.key), useId);
     return toView(job);
   }
 
@@ -162,7 +169,7 @@ export class StudioMotionService {
   }
 
   /** Storyboards first (seconds), then the videos (about 40 s each), so people can start choosing early. */
-  private run(job: MediaJob, keys: string[]) {
+  private run(job: MediaJob, keys: string[], useId?: string) {
     void (async () => {
       const userId = job.userId;
       try {
@@ -188,6 +195,7 @@ export class StudioMotionService {
         const done = await this.prisma.mediaJob.findUniqueOrThrow({ where: { id: job.id } });
         const anyDone = this.variants(done).some((v) => v.status === 'DONE');
         await this.prisma.mediaJob.update({ where: { id: job.id }, data: { status: anyDone ? 'DONE' : 'FAILED', error: anyDone ? null : FRIENDLY } });
+        if (!anyDone && useId) await this.credits.refund(useId);
       } catch (error) {
         this.logger.warn(`Motion ${job.id} failed: ${error instanceof Error ? error.message : String(error)}`);
         const current = await this.prisma.mediaJob.findUnique({ where: { id: job.id } }).catch(() => null);
@@ -200,6 +208,7 @@ export class StudioMotionService {
             data: { status: anyDone ? 'DONE' : 'FAILED', error: anyDone ? null : this.message(error), variants: variants as unknown as Prisma.InputJsonValue },
           })
           .catch(() => undefined);
+        if (!anyDone && useId) await this.credits.refund(useId);
       }
     })();
   }

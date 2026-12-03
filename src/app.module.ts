@@ -15,6 +15,7 @@ import { AuthRoutesModule } from './modules/auth/auth-routes.module.js';
 import { HealthController } from './modules/health/health.controller.js';
 import { StudioModule } from './modules/studio/studio.module.js';
 import { OnboardingModule } from './modules/onboarding/onboarding.module.js';
+import { PlansModule } from './modules/plans/plans.module.js';
 import { UsersModule } from './modules/users/users.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 
@@ -40,6 +41,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
     NotificationsRoutesModule,
     MessagesModule,
     CreatorsModule,
+    PlansModule,
     // New feature modules go here (campaigns, collabs, payments, ...).
   ],
   controllers: [HealthController],

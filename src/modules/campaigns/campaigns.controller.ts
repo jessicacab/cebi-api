@@ -35,7 +35,7 @@ export class BusinessCampaignsController {
   @HttpCode(200)
   @ApiOperation({
     summary: 'AI ideas for a field of the campaign being created (talking points, avoid, hashtags, title)',
-    description: 'Errors: AI_NOT_CONFIGURED (503), AI_LIMIT_REACHED (429), AI_UNAVAILABLE (502).',
+    description: 'Free (campaign basic, daily limit). Errors: AI_NOT_CONFIGURED (503), AI_LIMIT_REACHED (429), AI_UNAVAILABLE (502).',
   })
   @ApiOkResponse({ schema: { properties: { suggestions: { type: 'array', items: { type: 'string' } } } } })
   suggest(@CurrentUser() user: User, @Body() dto: SuggestDto) {

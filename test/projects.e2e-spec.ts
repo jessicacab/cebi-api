@@ -139,8 +139,8 @@ describe('My projects (e2e)', () => {
   });
 
   it('creates, lists, edits and deletes my projects; others get 404', async () => {
-    const p = await newProject('mia', { platform: 'TIKTOK' });
-    expect(p).toMatchObject({ format: 'PHOTO', platform: 'TIKTOK', title: 'Ube latte', contentUrl: null, aiEnhanced: false });
+    const p = await newProject('mia', { platforms: ['TIKTOK', 'INSTAGRAM'] });
+    expect(p).toMatchObject({ format: 'PHOTO', platforms: ['TIKTOK', 'INSTAGRAM'], title: 'Ube latte', contentUrl: null, aiEnhanced: false });
     await newProject('mia', { format: 'VIDEO', title: 'Second' });
 
     const list = (await http().get('/v1/studio/projects').set(as('mia')).expect(200)).body;
@@ -217,13 +217,14 @@ describe('My projects (e2e)', () => {
   });
 
   it('plans and writes captions for a project at 1 credit each, with no personal details', async () => {
-    const p = await newProject('mia', { platform: 'INSTAGRAM' });
+    const p = await newProject('mia', { platforms: ['INSTAGRAM', 'FACEBOOK'] });
     const before = await used('mia');
     const plan = (await http().post(`/v1/studio/projects/${p.id}/plan`).set(as('mia')).send({ tone: 'Bisaya' }).expect(200)).body.data;
     expect(plan).toMatchObject({ checks: [], tagBusiness: null });
     expect(plan.hooks[0].text).toContain('ube latte');
     const prompt = fakeAi.asked.at(-1)!.user;
     expect(prompt).toContain('Our new ube latte for TikTok');
+    expect(prompt).toContain('Instagram and Facebook');
     expect(prompt).not.toContain('mia');
 
     const cap = (await http().post(`/v1/studio/projects/${p.id}/caption`).set(as('mia')).send({ current: 'old one' }).expect(200)).body.data;
@@ -281,5 +282,38 @@ describe('My projects (e2e)', () => {
 
     expect((await http().post(`/v1/studio/motion/${res.body.data.id}/pick`).set(as('shop')).send({ key: 'A' }).expect(200)).body.data.picked).toBe('A');
     await http().post(`/v1/studio/motion/${res.body.data.id}/pick`).set(as('mia')).send({ key: 'A' }).expect(404);
+  });
+
+  it('posts saved content on Cebi (Watch) without a campaign, and takes it down', async () => {
+    const p = await newProject('mia', { format: 'PHOTO' });
+    const nothing = await http().post(`/v1/studio/projects/${p.id}/post`).set(as('mia')).expect(409);
+    expect(nothing.body.error.code).toBe('NOTHING_TO_POST');
+
+    const photo = `${BASE}projects/${p.id}/mine.jpg`;
+    await http().patch(`/v1/studio/projects/${p.id}`).set(as('mia')).send({ contentUrl: photo, caption: 'Sunday latte' }).expect(200);
+    await http().post(`/v1/studio/projects/${p.id}/post`).set(as('zed')).expect(404);
+    const posted = (await http().post(`/v1/studio/projects/${p.id}/post`).set(as('mia')).expect(200)).body.data;
+    expect(posted.postedAt).not.toBeNull();
+
+    const watch = (await http().get('/v1/feed').set(as('shop')).expect(200)).body.data;
+    const item = watch.items.find((i: { id: string }) => i.id === p.id);
+    expect(item).toMatchObject({ source: 'PROJECT', kind: 'PHOTO', mediaUrl: photo, caption: 'Sunday latte', campaign: null, business: null });
+    expect(item.creator).toMatchObject({ handle: 'mia_proj' });
+
+    // A business's project shows under its category; a creator's doesn't.
+    const b = await newProject('shop');
+    await http().patch(`/v1/studio/projects/${b.id}`).set(as('shop')).send({ contentUrl: `${BASE}projects/${b.id}/x.jpg` }).expect(200);
+    await http().post(`/v1/studio/projects/${b.id}/post`).set(as('shop')).expect(200);
+    const cafe = (await http().get('/v1/feed?filter=cafe').set(as('mia')).expect(200)).body.data;
+    const ids = cafe.items.map((i: { id: string }) => i.id);
+    expect(ids).toContain(b.id);
+    expect(ids).not.toContain(p.id);
+    expect(cafe.items.find((i: { id: string }) => i.id === b.id).business).toMatchObject({ name: 'Kape Projects', categoryName: expect.any(String) });
+    expect(cafe.categories.map((c: { id: string }) => c.id)).toContain('cafe');
+
+    await http().delete(`/v1/studio/projects/${p.id}/post`).set(as('mia')).expect(200);
+    const after = (await http().get('/v1/feed').set(as('shop')).expect(200)).body.data;
+    expect(after.items.map((i: { id: string }) => i.id)).not.toContain(p.id);
+    await http().get('/v1/feed?cursor=not-a-cursor').set(as('shop')).expect(400);
   });
 });

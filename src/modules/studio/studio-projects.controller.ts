@@ -68,6 +68,24 @@ export class StudioProjectsController {
     return this.projects.remove(user, id);
   }
 
+  @Post('projects/:id/post')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Post the saved content on Cebi (Watch) with its caption',
+    description: 'Cebi only, no other platforms. Posting twice keeps the first time. Errors: NOTHING_TO_POST (409), NOT_FOUND.',
+  })
+  @ApiOkResponse({ schema: { type: 'object' } })
+  post(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
+    return this.projects.post(user, id);
+  }
+
+  @Delete('projects/:id/post')
+  @ApiOperation({ summary: 'Take it off Cebi (the project stays)', description: 'Errors: NOT_FOUND.' })
+  @ApiOkResponse({ schema: { type: 'object' } })
+  unpost(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
+    return this.projects.unpost(user, id);
+  }
+
   @Post('projects/:id/photo')
   @HttpCode(200)
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: PHOTO_MAX_BYTES } }))

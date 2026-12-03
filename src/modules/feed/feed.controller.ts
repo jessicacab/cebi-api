@@ -13,8 +13,9 @@ export class FeedController {
 
   @Get()
   @ApiOperation({
-    summary: 'Watch: campaign content that went out through Cebi, newest first (20 per page)',
-    description: 'Shows from the post time (now, or the scheduled time). filter: near (your city) or a business category id.',
+    summary: 'Watch: campaign content that went out through Cebi, and projects posted on Cebi, newest first (20 per page)',
+    description:
+      'Shows from the post time (now, or the scheduled time). source: CAMPAIGN or PROJECT (no campaign; creator or business may be null). filter: near (your city) or a business category id.',
   })
   @ApiOkResponse({ schema: { type: 'object' } })
   list(@CurrentUser() user: User, @Query() query: FeedQuery) {

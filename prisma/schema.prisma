@@ -729,7 +729,8 @@ model StudioProject {
   ownerId     String   @map("owner_id") @db.Uuid
   /// PHOTO or VIDEO.
   format      String
-  platform    SocialPlatform?
+  /// Where the owner plans to post it (any number, none is fine).
+  platforms   SocialPlatform[] @default([])
   /// Short name the owner sees in the list.
   title       String
   /// What it's for, in the owner's words. The AI plans from this instead of a brief.
@@ -741,11 +742,14 @@ model StudioProject {
   /// True when the saved content was changed by AI (enhanced).
   aiEnhanced  Boolean  @default(false) @map("ai_enhanced")
   caption     String?
+  /// When it went out on Cebi (Watch). Null while it's only saved.
+  postedAt    DateTime? @map("posted_at")
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
   owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
 
   @@index([ownerId, updatedAt])
+  @@index([postedAt])
   @@map("studio_projects")
 }

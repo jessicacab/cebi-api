@@ -1,5 +1,5 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsOptional, IsUUID } from 'class-validator';
+import { IsIn, IsOptional, Matches } from 'class-validator';
 import { CATEGORY_IDS } from '../onboarding/onboarding.options.js';
 
 const FILTERS = ['near', ...CATEGORY_IDS];
@@ -13,6 +13,6 @@ export class FeedQuery {
 
   @ApiPropertyOptional({ description: 'nextCursor from the previous page' })
   @IsOptional()
-  @IsUUID()
+  @Matches(/^\d{1,15}_[0-9a-f-]{36}$/, { message: 'cursor must be a nextCursor from Watch' })
   cursor?: string;
 }

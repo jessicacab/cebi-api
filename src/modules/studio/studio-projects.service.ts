@@ -42,7 +42,7 @@ export class StudioProjectsService {
 
   create(owner: User, dto: CreateProjectDto) {
     return this.prisma.studioProject.create({
-      data: { ownerId: owner.id, format: dto.format, platform: dto.platform ?? null, title: dto.title.trim(), about: dto.about.trim() },
+      data: { ownerId: owner.id, format: dto.format, platforms: dto.platforms ?? [], title: dto.title.trim(), about: dto.about.trim() },
     });
   }
 
@@ -64,7 +64,7 @@ export class StudioProjectsService {
       data: {
         ...(dto.title !== undefined && { title: dto.title.trim() }),
         ...(dto.about !== undefined && { about: dto.about.trim() }),
-        ...(dto.platform !== undefined && { platform: dto.platform }),
+        ...(dto.platforms !== undefined && { platforms: dto.platforms }),
         ...(dto.caption !== undefined && { caption: dto.caption.trim() || null }),
         // A new save replaces the old one, original and label included.
         ...(saving && { contentUrl: dto.contentUrl, originalUrl: dto.originalUrl ?? null, aiEnhanced: !!dto.originalUrl }),
@@ -77,6 +77,23 @@ export class StudioProjectsService {
     await this.prisma.studioProject.delete({ where: { id: project.id } });
     await this.storage.removeByUrl([project.contentUrl, project.originalUrl].filter((u): u is string => !!u));
     return { ok: true };
+  }
+
+  /**
+   * Posts the saved content on Cebi (Watch), with its caption. Projects go out
+   * on Cebi only; nobody reviews them, so the owner can take it down anytime.
+   */
+  async post(owner: User, id: string) {
+    const project = await findMyProject(this.prisma, owner, id);
+    if (!project.contentUrl) throw apiError(HttpStatus.CONFLICT, 'NOTHING_TO_POST', 'Save your photo or video first.');
+    if (project.postedAt) return project;
+    return this.prisma.studioProject.update({ where: { id: project.id }, data: { postedAt: new Date() } });
+  }
+
+  /** Takes it off Cebi. The project and its file stay. */
+  async unpost(owner: User, id: string) {
+    const project = await findMyProject(this.prisma, owner, id);
+    return this.prisma.studioProject.update({ where: { id: project.id }, data: { postedAt: null } });
   }
 
   /** Saves my own photo for the project (no AI). */
@@ -138,7 +155,7 @@ export class StudioProjectsService {
       title: project.title,
       about: project.about,
       format: project.format === 'VIDEO' ? 'VIDEO' : 'PHOTO',
-      platform: project.platform ? PLATFORM_NAMES[project.platform] : null,
+      platforms: project.platforms.map((p) => PLATFORM_NAMES[p]),
       interests: user.creatorProfile?.niches ?? [],
       tone,
     };

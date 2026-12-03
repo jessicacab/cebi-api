@@ -4,7 +4,7 @@ import { apiError } from '../../common/errors.js';
 import type { Env } from '../../config/env.js';
 import type { AiAction, Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { creditsFor, manilaDayStart, manilaMonth, tierOf } from './plan-rules.js';
+import { creditCycle, creditsFor, manilaDayStart, tierOf } from './plan-rules.js';
 
 export interface SpendOptions {
   /** A campaign basic on a campaign: no credits, only the daily fair limit. */
@@ -51,17 +51,21 @@ export class AiCredits {
     };
   }
 
-  /** Credits included, used and left this month. */
+  /**
+   * Credits included, used and left in this person's credit month. Pro with
+   * an end date renews on that day; everyone else on the day they joined.
+   */
   async balance(userId: string, now = new Date(), tx: Tx = this.prisma) {
-    const month = manilaMonth(now);
-    const [sub, used] = await Promise.all([
+    const [sub, user] = await Promise.all([
       tx.subscription.findUnique({ where: { userId } }),
-      tx.aiUse.aggregate({ where: { userId, refundedAt: null, createdAt: { gte: month.start } }, _sum: { credits: true } }),
+      tx.user.findUniqueOrThrow({ where: { id: userId }, select: { createdAt: true } }),
     ]);
     const tier = tierOf(sub, now);
+    const cycle = creditCycle(tier === 'PRO' && sub?.expiresAt ? sub.expiresAt : user.createdAt, now);
+    const used = await tx.aiUse.aggregate({ where: { userId, refundedAt: null, createdAt: { gte: cycle.start } }, _sum: { credits: true } });
     const included = this.included[tier];
     const spent = used._sum.credits ?? 0;
-    return { tier, sub, included, used: spent, left: Math.max(0, included - spent), resetsAt: month.resetsAt };
+    return { tier, sub, included, used: spent, left: Math.max(0, included - spent), resetsAt: cycle.resetsAt };
   }
 
   /**

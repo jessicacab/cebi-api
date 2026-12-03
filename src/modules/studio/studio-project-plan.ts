@@ -21,7 +21,8 @@ export interface ProjectPlanContext {
   title: string;
   about: string;
   format: 'PHOTO' | 'VIDEO';
-  platform: string | null;
+  /** Platform names, e.g. TikTok. Empty when not decided. */
+  platforms: string[];
   interests: string[];
   tone: Tone;
 }
@@ -33,7 +34,7 @@ const TONE_NOTES: Record<Tone, string> = {
   Bisaya: 'Mostly in Bisaya (Cebuano) with a little English, natural for Cebu followers.',
 };
 
-const what = (c: ProjectPlanContext) => `${c.format === 'VIDEO' ? 'a video' : 'a photo'}${c.platform ? ` for ${c.platform}` : ''}`;
+const what = (c: ProjectPlanContext) => `${c.format === 'VIDEO' ? 'a video' : 'a photo'}${c.platforms.length ? ` for ${c.platforms.join(' and ')}` : ''}`;
 
 export const projectPlanPrompt = (c: ProjectPlanContext) =>
   [

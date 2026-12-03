@@ -1,4 +1,4 @@
-import { creditsFor, manilaDayStart, manilaMonth, monthRange, tierOf } from './plan-rules.js';
+import { creditCycle, creditsFor, manilaDayStart, manilaMonth, monthRange, tierOf } from './plan-rules.js';
 
 describe('plan rules', () => {
   it('prices each AI use, and AI clips per second', () => {
@@ -30,6 +30,20 @@ describe('plan rules', () => {
   it('rolls December over to January', () => {
     expect(manilaMonth(new Date('2026-12-20T00:00:00Z')).resetsAt.toISOString()).toBe('2026-12-31T16:00:00.000Z');
     expect(monthRange('2027-01').start.toISOString()).toBe('2026-12-31T16:00:00.000Z');
+  });
+
+  it('renews credits monthly on the day the person started, in Manila days', () => {
+    // Joined December 3 (Manila): renews January 3.
+    const joined = new Date('2026-12-03T02:00:00+08:00');
+    const now = new Date('2026-12-03T10:00:00+08:00');
+    expect(creditCycle(joined, now).start.toISOString()).toBe('2026-12-02T16:00:00.000Z');
+    expect(creditCycle(joined, now).resetsAt.toISOString()).toBe('2027-01-02T16:00:00.000Z');
+    // Before the 3rd, the month started on the 3rd of last month.
+    expect(creditCycle(joined, new Date('2027-02-02T10:00:00+08:00')).start.toISOString()).toBe('2027-01-02T16:00:00.000Z');
+    // Joined on the 31st: February renews on its last day.
+    const late = new Date('2026-10-31T09:00:00+08:00');
+    expect(creditCycle(late, new Date('2027-02-10T09:00:00+08:00')).resetsAt.toISOString()).toBe('2027-02-27T16:00:00.000Z');
+    expect(creditCycle(late, new Date('2027-02-28T09:00:00+08:00')).resetsAt.toISOString()).toBe('2027-03-30T16:00:00.000Z');
   });
 
   it('starts the day at Manila midnight', () => {

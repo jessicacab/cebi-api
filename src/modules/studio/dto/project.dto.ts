@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { ArrayUnique, IsArray, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 import { SocialPlatform } from '../../../generated/prisma/enums.js';
 import { TONES, type Tone } from '../studio-plan.js';
 
@@ -11,10 +11,12 @@ export class CreateProjectDto {
   @IsIn(PROJECT_FORMATS)
   format: ProjectFormat;
 
-  @ApiPropertyOptional({ enum: SocialPlatform, description: 'Where it will be posted, if decided' })
+  @ApiPropertyOptional({ enum: SocialPlatform, isArray: true, description: 'Where it will be posted (any number, or none)' })
   @IsOptional()
-  @IsIn(Object.values(SocialPlatform))
-  platform?: SocialPlatform;
+  @IsArray()
+  @ArrayUnique()
+  @IsIn(Object.values(SocialPlatform), { each: true })
+  platforms?: SocialPlatform[];
 
   @ApiProperty({ example: 'Weekend ube latte', minLength: 1, maxLength: 60 })
   @IsString()
@@ -33,10 +35,12 @@ const HTTPS = /^https:\/\/\S+$/;
 
 /** Change the details, or save the finished content (our storage only). */
 export class UpdateProjectDto {
-  @ApiPropertyOptional({ enum: SocialPlatform })
+  @ApiPropertyOptional({ enum: SocialPlatform, isArray: true, description: 'Where it will be posted (any number, or none)' })
   @IsOptional()
-  @IsIn(Object.values(SocialPlatform))
-  platform?: SocialPlatform;
+  @IsArray()
+  @ArrayUnique()
+  @IsIn(Object.values(SocialPlatform), { each: true })
+  platforms?: SocialPlatform[];
 
   @ApiPropertyOptional({ maxLength: 60 })
   @IsOptional()

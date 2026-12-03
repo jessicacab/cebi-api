@@ -29,7 +29,7 @@ const manilaMidnight = (day: string) => new Date(`${day}T00:00:00+08:00`);
 /** Start of today in Manila, for daily limits. */
 export const manilaDayStart = (now = new Date()): Date => manilaMidnight(todayInManila(now));
 
-/** The credit month: Manila calendar month, and when the next one starts. */
+/** A Manila calendar month, for admin usage reports (credits use `creditCycle`). */
 export const manilaMonth = (now = new Date()) => {
   const [y, m] = todayInManila(now).split('-').map(Number);
   const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
@@ -38,6 +38,25 @@ export const manilaMonth = (now = new Date()) => {
     start: manilaMidnight(`${y}-${String(m).padStart(2, '0')}-01`),
     resetsAt: manilaMidnight(`${next}-01`),
   };
+};
+
+const daysIn = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+const dayKey = (y: number, m: number, d: number) => `${y}-${String(m).padStart(2, '0')}-${String(Math.min(d, daysIn(y, m))).padStart(2, '0')}`;
+
+/**
+ * Each person's credit month (owner, 2026-12-03): it renews on their own day,
+ * not on the 1st. `anchor` is the day it started: the day they joined (Free),
+ * or the day Pro renews. Days past a month's end use its last day (31 in
+ * February renews on the 28th or 29th). Manila days.
+ */
+export const creditCycle = (anchor: Date, now = new Date()) => {
+  const anchorDay = Number(todayInManila(anchor).slice(8, 10));
+  const [y, m, d] = todayInManila(now).split('-').map(Number);
+  const thisMonth = Math.min(anchorDay, daysIn(y, m));
+  // Started this month on the anchor day, or last month if that day hasn't come yet.
+  const [sy, sm] = d >= thisMonth ? [y, m] : m === 1 ? [y - 1, 12] : [y, m - 1];
+  const [ny, nm] = sm === 12 ? [sy + 1, 1] : [sy, sm + 1];
+  return { start: manilaMidnight(dayKey(sy, sm, anchorDay)), resetsAt: manilaMidnight(dayKey(ny, nm, anchorDay)) };
 };
 
 /** "2026-12" to its Manila start and end, for admin reports. */

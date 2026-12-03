@@ -32,7 +32,8 @@ const DATE = new Intl.DateTimeFormat('en-PH', { month: 'long', day: 'numeric', t
 @Injectable()
 export class AiCredits {
   private readonly logger = new Logger('AiCredits');
-  private readonly included: Record<'FREE' | 'PRO', number>;
+  /** Credits each plan includes per month. */
+  readonly included: Record<'FREE' | 'PRO', number>;
   private readonly daily: { basics: number; ENHANCE: number; CLIP: number };
 
   constructor(

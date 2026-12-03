@@ -3,11 +3,12 @@ import { ConfigService } from '@nestjs/config';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { apiError } from '../../common/errors.js';
 import type { Env } from '../../config/env.js';
+import { StoreSubscriptions } from '../../integrations/revenuecat/store-subscriptions.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { AiCredits } from './ai-credits.service.js';
 import type { AdminSetPlanDto } from './dto/plan.dto.js';
 import { CAMPAIGN_BASICS, CLIP_CREDITS_PER_SECOND, CREDIT_COSTS, monthRange } from './plan-rules.js';
-import { planChangeFor, REVENUECAT_BODY } from './revenuecat.js';
+import { planChangeFor, REVENUECAT_BODY, sourceOf } from './revenuecat.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const sameSecret = (a: string, b: string) =>
@@ -23,6 +24,7 @@ export class PlansService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly credits: AiCredits,
+    private readonly store: StoreSubscriptions,
     config: ConfigService<Env, true>,
   ) {
     this.webhookSecret = config.get('REVENUECAT_WEBHOOK_SECRET', { infer: true });
@@ -38,9 +40,30 @@ export class PlansService {
       expiresAt: b.tier === 'PRO' ? (b.sub?.expiresAt ?? null) : null,
       willRenew: b.tier === 'PRO' ? (b.sub?.willRenew ?? false) : false,
       credits: { included: b.included, used: b.used, left: b.left, resetsAt: b.resetsAt },
+      // Both plans' monthly credits, for the Go Pro screen.
+      plans: { FREE: this.credits.included.FREE, PRO: this.credits.included.PRO },
       costs: { ...CREDIT_COSTS, CLIP_PER_SECOND: CLIP_CREDITS_PER_SECOND },
       freeOnCampaigns: CAMPAIGN_BASICS,
     };
+  }
+
+  /**
+   * "Check my plan": right after a purchase (or Restore) the app asks Cebi to
+   * read the person's Pro from RevenueCat, so it shows at once even before
+   * the webhook arrives. Never changes Pro the Cebi team gave.
+   */
+  async sync(userId: string) {
+    const ent = await this.store.entitlement(userId, this.entitlement);
+    const current = await this.prisma.subscription.findUnique({ where: { userId } });
+    if (current?.source !== 'ADMIN') {
+      if (ent?.active) {
+        const data = { tier: 'PRO' as const, source: sourceOf(ent.store), productId: ent.productId, expiresAt: ent.expiresAt, willRenew: ent.willRenew };
+        await this.prisma.subscription.upsert({ where: { userId }, create: { userId, ...data }, update: data });
+      } else if (current) {
+        await this.prisma.subscription.update({ where: { userId }, data: { tier: 'FREE', willRenew: false } });
+      }
+    }
+    return this.view(userId);
   }
 
   async adminView(userId: string) {

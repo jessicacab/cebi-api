@@ -30,6 +30,9 @@ const ACTIVE = new Set([
 
 const SOURCES: Record<string, PlanSource> = { APP_STORE: 'APP_STORE', MAC_APP_STORE: 'APP_STORE', PLAY_STORE: 'PLAY_STORE' };
 
+/** RevenueCat's store name (APP_STORE in webhooks, app_store in its API) to ours. */
+export const sourceOf = (store: string | null | undefined): PlanSource => SOURCES[(store ?? '').toUpperCase()] ?? 'OTHER';
+
 /** The subscription fields an event sets. */
 export type PlanChange = Pick<Subscription, 'tier' | 'source' | 'productId' | 'expiresAt' | 'willRenew'>;
 
@@ -39,7 +42,7 @@ export type PlanChange = Pick<Subscription, 'tier' | 'source' | 'productId' | 'e
  */
 export const planChangeFor = (event: RevenueCatEvent, entitlement: string, current: PlanChange | null): PlanChange | null => {
   const expiresAt = event.expiration_at_ms ? new Date(event.expiration_at_ms) : null;
-  const source = SOURCES[event.store ?? ''] ?? 'OTHER';
+  const source = sourceOf(event.store);
   const productId = event.product_id ?? current?.productId ?? null;
   if (ACTIVE.has(event.type)) {
     if (!event.entitlement_ids?.includes(entitlement)) return null;

@@ -5,6 +5,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
 import { TokenVerifier } from '../src/auth/token-verifier.service.js';
+import { StoreSubscriptions, type StoreEntitlement } from '../src/integrations/revenuecat/store-subscriptions.js';
 import { AiCredits } from '../src/modules/plans/ai-credits.service.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 
@@ -25,6 +26,13 @@ const fakeVerifier = {
   },
 };
 
+/** Stands in for RevenueCat: what each Cebi user id has bought. */
+const fakeStore = {
+  enabled: true,
+  bought: new Map<string, StoreEntitlement>(),
+  entitlement: async (appUserId: string) => fakeStore.bought.get(appUserId) ?? null,
+};
+
 describe('Plans and AI credits (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
@@ -38,6 +46,8 @@ describe('Plans and AI credits (e2e)', () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(TokenVerifier)
       .useValue(fakeVerifier)
+      .overrideProvider(StoreSubscriptions)
+      .useValue(fakeStore)
       .compile();
     app = moduleRef.createNestApplication();
     configureApp(app);
@@ -59,6 +69,7 @@ describe('Plans and AI credits (e2e)', () => {
     expect(p).toMatchObject({ tier: 'FREE', source: null, willRenew: false, credits: { included: 50, used: 0, left: 50 } });
     expect(p.costs).toMatchObject({ PLAN: 1, MOTION: 2, ENHANCE: 5, CLIP_PER_SECOND: 5 });
     expect(p.freeOnCampaigns).toEqual(['SUGGESTION', 'PLAN', 'CAPTION', 'SUBTITLES']);
+    expect(p.plans).toEqual({ FREE: 50, PRO: 500 });
   });
 
   it('counts credits, refuses past the month with OUT_OF_CREDITS, and gives them back on refund', async () => {
@@ -120,6 +131,24 @@ describe('Plans and AI credits (e2e)', () => {
     expect(res.body.data.refunded).toBeGreaterThanOrEqual(1);
     await http().get('/v1/admin/ai-usage?month=2026-13').set(as('boss')).expect(400);
     await http().get('/v1/admin/ai-usage').set(as('ana')).expect(403);
+  });
+
+  it('checks my plan with the store after a purchase, and ends Pro when the store says so', async () => {
+    const id = await userId('dee');
+    expect((await http().post('/v1/users/me/plan/sync').set(as('dee')).expect(200)).body.data).toMatchObject({ tier: 'FREE' });
+
+    const expiresAt = new Date(Date.now() + 30 * 86400_000);
+    fakeStore.bought.set(id, { active: true, expiresAt, productId: 'cebi_creator_pro_monthly', store: 'test_store', willRenew: true });
+    const pro = (await http().post('/v1/users/me/plan/sync').set(as('dee')).expect(200)).body.data;
+    expect(pro).toMatchObject({ tier: 'PRO', source: 'OTHER', willRenew: true, credits: { included: 500 } });
+
+    fakeStore.bought.set(id, { active: false, expiresAt: new Date(Date.now() - 1000), productId: 'cebi_creator_pro_monthly', store: 'app_store', willRenew: false });
+    expect((await http().post('/v1/users/me/plan/sync').set(as('dee')).expect(200)).body.data).toMatchObject({ tier: 'FREE' });
+  });
+
+  it('never lets the store check take away Pro the Cebi team gave', async () => {
+    // ben has Pro from an admin and never bought anything.
+    expect((await http().post('/v1/users/me/plan/sync').set(as('ben')).expect(200)).body.data).toMatchObject({ tier: 'PRO', source: 'ADMIN' });
   });
 
   describe('RevenueCat webhook', () => {

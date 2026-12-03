@@ -33,6 +33,8 @@ export class PlanDto {
   @ApiProperty({ type: Date, nullable: true, description: 'When Pro ends; null on Free or with no end' }) expiresAt: Date | null;
   @ApiProperty({ description: 'False after cancelling (Pro lasts until expiresAt)' }) willRenew: boolean;
   @ApiProperty({ type: CreditsDto }) credits: CreditsDto;
+  @ApiProperty({ type: Object, example: { FREE: 50, PRO: 500 }, description: 'Credits each plan includes per month' })
+  plans: Record<'FREE' | 'PRO', number>;
   @ApiProperty({
     type: Object,
     example: { SUGGESTION: 1, PLAN: 1, CAPTION: 1, SUBTITLES: 1, MOTION: 2, ENHANCE: 5, CLIP_PER_SECOND: 5 },

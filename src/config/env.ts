@@ -66,6 +66,12 @@ const envSchema = z.object({
   REVENUECAT_WEBHOOK_SECRET: optional(z.string().min(16)),
   /** The RevenueCat entitlement id that means Pro. */
   REVENUECAT_ENTITLEMENT: z.string().min(1).default('pro'),
+  /**
+   * RevenueCat secret API key (sk_...), so the app's "check my plan" after a
+   * purchase can ask RevenueCat directly. Server only. Optional: without it
+   * that check answers STORE_NOT_CONFIGURED and only the webhook updates plans.
+   */
+  REVENUECAT_API_KEY: optional(z.string().min(1)),
   /** Longest video Studio will polish, in seconds (longer files may pass the 50 MB storage limit). */
   VIDEO_MAX_SECONDS: z.coerce.number().int().min(5).max(600).default(90),
   /**

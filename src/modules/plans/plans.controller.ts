@@ -18,6 +18,17 @@ export class MyPlanController {
   mine(@CurrentUser() user: User) {
     return this.plans.view(user.id);
   }
+
+  @Post('sync')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Check my plan with the store (after buying or Restore)',
+    description: 'Reads Pro from RevenueCat (app user id = my Cebi user id). Errors: STORE_NOT_CONFIGURED (503), STORE_UNAVAILABLE (502).',
+  })
+  @ApiOkResponse({ type: PlanDto })
+  sync(@CurrentUser() user: User) {
+    return this.plans.sync(user.id);
+  }
 }
 
 /** Admin: see and give plans, and AI usage. */

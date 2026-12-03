@@ -12,7 +12,7 @@ import { ENHANCE_STYLES, enhancePrompt, levelFor, sizeFor, stylesFor, type Enhan
 import type { CaptionDto, CheckCaptionDto, EnhanceDto, PlanDto } from './dto/studio.dto.js';
 import { MOTION_SET } from '../../integrations/media/motion/templates/index.js';
 import { motionDefaults } from './motion-words.js';
-import { findMyPiece, type Piece } from './studio-pieces.js';
+import { findMyPiece, findMyProject, projectMotionDefaults, type Piece } from './studio-pieces.js';
 import { captionChecks, cleanPlan, PLAN_SCHEMA, PLAN_SYSTEM, planPrompt, tidy, withRequired, type CaptionRules } from './studio-plan.js';
 
 /** A file from a multipart upload (multer). */
@@ -23,7 +23,7 @@ export interface UploadedPhoto {
 }
 
 export const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
-const PHOTO_TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+export const PHOTO_TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 const PLATFORM_NAMES: Record<string, string> = { TIKTOK: 'TikTok', INSTAGRAM: 'Instagram', YOUTUBE: 'YouTube', FACEBOOK: 'Facebook' };
 
 const pieceLabel = (p: Piece) => {
@@ -67,27 +67,38 @@ export class StudioService {
    * How far Enhance may go. Businesses polish their own product, so always
    * full. Creators: full for ad-style campaigns, light fixes otherwise.
    */
-  private async levelFor(user: User, pieceId?: string): Promise<EnhanceLevel> {
+  private async levelFor(user: User, pieceId?: string, projectId?: string): Promise<EnhanceLevel> {
+    if (pieceId && projectId) throw new BadRequestException(['Send pieceId or projectId, not both']);
+    // My projects: light fixes only, for creators and businesses alike (cebi-studio skill, decision 11).
+    if (projectId) {
+      await findMyProject(this.prisma, user, projectId);
+      return 'light';
+    }
     if (user.role === 'BUSINESS') return 'full';
     if (!pieceId) throw new BadRequestException(['pieceId is required']);
     const piece = await this.myPiece(user, pieceId);
     return levelFor(piece.campaign.contentType.slug);
   }
 
-  async enhanceStyles(user: User, pieceId?: string) {
-    const level = await this.levelFor(user, pieceId);
+  async enhanceStyles(user: User, pieceId?: string, projectId?: string) {
+    const level = await this.levelFor(user, pieceId, projectId);
     const piece = user.role === 'CREATOR' && pieceId ? await this.myPiece(user, pieceId) : null;
+    const project = projectId ? await findMyProject(this.prisma, user, projectId) : null;
+    const variants = MOTION_SET.map(({ key, name, description }) => ({ key, name, description }));
+    const projectMotion = project ? await projectMotionDefaults(this.prisma, user, project) : null;
     return {
-      // Moving ads (motion templates, no AI generation) are allowed on every campaign type.
+      // Moving ads (motion templates, no AI generation) are allowed on every campaign type and in projects.
       motion: piece
-        ? { allowed: true, ...motionDefaults(piece.campaign), variants: MOTION_SET.map(({ key, name, description }) => ({ key, name, description })) }
-        : { allowed: false },
+        ? { allowed: true, ...motionDefaults(piece.campaign), variants }
+        : projectMotion
+          ? { allowed: true, words: projectMotion.words, ctaOptions: projectMotion.ctaOptions, cta: null, handle: projectMotion.handle, businessName: projectMotion.businessName, variants }
+          : { allowed: false },
       level,
       enabled: this.ai.enabled,
       styles: stylesFor(level).map(({ id, name, description }) => ({ id, name, description })),
-      // "Animate a photo" follows the same rule as full Enhance, and is for creators' pieces.
+      // "Animate a photo" follows the same rule as full Enhance, and is for creators' campaign pieces only.
       animate: {
-        allowed: this.ai.enabled && level === 'full' && user.role === 'CREATOR',
+        allowed: this.ai.enabled && level === 'full' && user.role === 'CREATOR' && !!piece,
         motions: CLIP_MOTIONS.map(({ id, name, description }) => ({ id, name, description })),
       },
     };
@@ -99,10 +110,16 @@ export class StudioService {
     if (!file) throw new BadRequestException(['file is required']);
     const ext = PHOTO_TYPES[file.mimetype];
     if (!ext) throw apiError(HttpStatus.UNSUPPORTED_MEDIA_TYPE, 'UNSUPPORTED_FILE', 'Use a JPEG, PNG or WebP photo.');
-    const level = await this.levelFor(user, dto.pieceId);
+    const level = await this.levelFor(user, dto.pieceId, dto.projectId);
     const style = ENHANCE_STYLES.find((s) => s.id === dto.style)!;
     if (!stylesFor(level).some((s) => s.id === style.id)) {
-      throw apiError(HttpStatus.BAD_REQUEST, 'STYLE_NOT_ALLOWED', 'This campaign only allows light fixes, so the product looks the way it really is.');
+      throw apiError(
+        HttpStatus.BAD_REQUEST,
+        'STYLE_NOT_ALLOWED',
+        dto.projectId
+          ? 'Projects allow light fixes only. Full Enhance is for ad-style campaigns.'
+          : 'This campaign only allows light fixes, so the product looks the way it really is.',
+      );
     }
     return this.credits.run(user.id, 'ENHANCE', { units: 2 }, async () => {
       const stamp = Date.now();

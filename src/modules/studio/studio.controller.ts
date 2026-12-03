@@ -47,7 +47,7 @@ export class CreatorStudioController {
   })
   @ApiOkResponse({ schema: { type: 'object' } })
   polish(@CurrentUser() user: User, @Body() dto: PolishDto, @UploadedFile() file?: UploadedVideo) {
-    return this.videos.polish(user, dto, file);
+    return this.videos.polish(user, { pieceId: dto.pieceId }, dto, file);
   }
 
   @Post('videos/animate')
@@ -69,7 +69,7 @@ export class CreatorStudioController {
   })
   @ApiOkResponse({ schema: { type: 'object' } })
   startMotion(@CurrentUser() user: User, @Body() dto: MotionDto) {
-    return this.motion.start(user, dto);
+    return this.motion.start(user, { pieceId: dto.pieceId }, dto);
   }
 
   @Post('videos/motion/:jobId/pick')
@@ -139,10 +139,10 @@ export class EnhanceController {
   constructor(private readonly studio: StudioService) {}
 
   @Get('styles')
-  @ApiOperation({ summary: 'Styles allowed here: full for ad-style campaigns and businesses, light fixes otherwise' })
+  @ApiOperation({ summary: 'Styles allowed here: full for ad-style campaigns and business covers, light fixes otherwise (projects included)' })
   @ApiOkResponse({ schema: { type: 'object' } })
   styles(@CurrentUser() user: User, @Query() query: EnhanceTargetQuery) {
-    return this.studio.enhanceStyles(user, query.pieceId);
+    return this.studio.enhanceStyles(user, query.pieceId, query.projectId);
   }
 
   @Post()
@@ -156,6 +156,7 @@ export class EnhanceController {
         file: { type: 'string', format: 'binary' },
         style: { type: 'string' },
         pieceId: { type: 'string' },
+        projectId: { type: 'string' },
         purpose: { type: 'string', enum: ['post', 'cover'] },
       },
     },

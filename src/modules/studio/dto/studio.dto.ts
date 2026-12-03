@@ -3,12 +3,17 @@ import { IsIn, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { ENHANCE_STYLES } from '../enhance.js';
 import { TONES, type Tone } from '../studio-plan.js';
 
-/** Which piece (creator) or content type (business) an enhancement is for. */
+/** Which piece (creator) or project an enhancement is for. Neither: a business's own cover. */
 export class EnhanceTargetQuery {
   @ApiPropertyOptional({ format: 'uuid', description: 'Creators: the piece the photo is for' })
   @IsOptional()
   @IsUUID()
   pieceId?: string;
+
+  @ApiPropertyOptional({ format: 'uuid', description: 'Or one of my projects (light fixes only)' })
+  @IsOptional()
+  @IsUUID()
+  projectId?: string;
 }
 
 /** Multipart fields that come with the photo. */

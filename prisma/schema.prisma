@@ -60,6 +60,8 @@ model User {
   /// Pro plan, when they have one (no row means Free).
   subscription    Subscription?
   aiUses          AiUse[]
+  /// Studio content made without a campaign (My projects).
+  studioProjects  StudioProject[]
 
   @@index([email])
   @@index([phone])
@@ -497,6 +499,8 @@ model MediaJob {
   user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// The piece it is for (creators).
   pieceId   String?        @map("piece_id") @db.Uuid
+  /// Or the My projects item it is for (creators and businesses).
+  projectId String?        @map("project_id") @db.Uuid
   kind      MediaJobKind
   status    MediaJobStatus @default(QUEUED)
   /// What the creator chose: look, fit, subtitles (POLISH) or motion (ANIMATE).
@@ -716,4 +720,32 @@ model AiUse {
   @@index([userId, createdAt])
   @@index([createdAt])
   @@map("ai_uses")
+}
+
+/// Studio content made without a campaign ("My projects", cebi-studio skill,
+/// decision 11). Basic AI tools only; AI uses cost credits.
+model StudioProject {
+  id          String   @id @default(uuid()) @db.Uuid
+  ownerId     String   @map("owner_id") @db.Uuid
+  /// PHOTO or VIDEO.
+  format      String
+  platform    SocialPlatform?
+  /// Short name the owner sees in the list.
+  title       String
+  /// What it's for, in the owner's words. The AI plans from this instead of a brief.
+  about       String
+  /// The finished photo or video, once saved (our storage only).
+  contentUrl  String?  @map("content_url")
+  /// The owner's own photo when `contentUrl` is an AI-enhanced version.
+  originalUrl String?  @map("original_url")
+  /// True when the saved content was changed by AI (enhanced).
+  aiEnhanced  Boolean  @default(false) @map("ai_enhanced")
+  caption     String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, updatedAt])
+  @@map("studio_projects")
 }

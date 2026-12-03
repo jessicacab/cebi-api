@@ -11,9 +11,9 @@ import { FileStorage } from '../../integrations/supabase/file-storage.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { AiCredits } from '../plans/ai-credits.service.js';
 import { animatePrompt, CLIP_MOTIONS } from './animate.js';
-import type { AnimateDto, PolishDto } from './dto/video.dto.js';
+import type { AnimateDto, PolishOptionsDto } from './dto/video.dto.js';
 import { levelFor } from './enhance.js';
-import { findMyPiece } from './studio-pieces.js';
+import { findMyPiece, findMyProject } from './studio-pieces.js';
 
 /** A video upload kept on the API's disk while it is processed (multer disk storage). */
 export interface UploadedVideo {
@@ -117,13 +117,17 @@ export class StudioVideoService implements OnModuleInit {
       .catch(() => undefined);
   }
 
-  /** Polish the creator's own video for a piece. The file is deleted once done. */
-  async polish(creator: User, dto: PolishDto, file?: UploadedVideo) {
+  /**
+   * Polish my own video for a campaign piece (creators) or one of my projects.
+   * The file is deleted once done. Subtitles are free on a piece, 1 credit in a project.
+   */
+  async polish(creator: User, target: { pieceId?: string; projectId?: string }, dto: PolishOptionsDto, file?: UploadedVideo) {
     const removeUpload = () => (file ? rm(file.path, { force: true }) : Promise.resolve());
     try {
       if (!file) throw new BadRequestException(['file is required']);
       if (!file.mimetype.startsWith('video/')) throw apiError(HttpStatus.UNSUPPORTED_MEDIA_TYPE, 'UNSUPPORTED_FILE', 'Use a video file.');
-      await findMyPiece(this.prisma, creator, dto.pieceId);
+      if (target.projectId) await findMyProject(this.prisma, creator, target.projectId);
+      else await findMyPiece(this.prisma, creator, target.pieceId ?? '');
       const seconds = await this.video.durationSeconds(file.path).catch(() => {
         throw apiError(HttpStatus.UNSUPPORTED_MEDIA_TYPE, 'UNSUPPORTED_FILE', "Cebi couldn't read that video.");
       });
@@ -132,10 +136,16 @@ export class StudioVideoService implements OnModuleInit {
       }
       // Subtitles need AI (speech to text); without it the rest still works.
       const subtitles = dto.subtitles !== false && this.ai.enabled;
-      // Subtitles on a campaign piece are a campaign basic: free, with a daily limit.
-      const useId = subtitles ? await this.credits.spend(creator.id, 'SUBTITLES', { free: true }) : undefined;
+      // Subtitles on a campaign piece are a campaign basic: free, with a daily limit. In a project they cost a credit.
+      const useId = subtitles ? await this.credits.spend(creator.id, 'SUBTITLES', { free: !target.projectId }) : undefined;
       const job = await this.prisma.mediaJob.create({
-        data: { userId: creator.id, pieceId: dto.pieceId, kind: 'POLISH', options: { look: dto.look, fit: dto.fit, subtitles } },
+        data: {
+          userId: creator.id,
+          pieceId: target.projectId ? null : target.pieceId,
+          projectId: target.projectId ?? null,
+          kind: 'POLISH',
+          options: { look: dto.look, fit: dto.fit, subtitles },
+        },
       });
       this.runInBackground(
         job.id,

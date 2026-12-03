@@ -8,9 +8,9 @@ import { MOTION_SET } from '../../integrations/media/motion/templates/index.js';
 import { FileStorage } from '../../integrations/supabase/file-storage.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { AiCredits } from '../plans/ai-credits.service.js';
-import type { MotionDto, RedoVariantDto } from './dto/video.dto.js';
+import type { MotionOptionsDto, RedoVariantDto } from './dto/video.dto.js';
 import { motionDefaults } from './motion-words.js';
-import { findMyPiece } from './studio-pieces.js';
+import { findMyPiece, findMyProject, projectMotionDefaults } from './studio-pieces.js';
 import { toView } from './studio-video.service.js';
 
 type VariantStatus = 'QUEUED' | 'RUNNING' | 'DONE' | 'FAILED';
@@ -59,18 +59,37 @@ export class StudioMotionService {
     this.debug = config.get('NODE_ENV', { infer: true }) === 'development';
   }
 
-  async start(creator: User, dto: MotionDto) {
-    const piece = await findMyPiece(this.prisma, creator, dto.pieceId);
-    const ownPhoto = dto.imageUrl.includes(`/enhance/${creator.id}/`) || dto.imageUrl.includes(`/pieces/${piece.id}/`);
+  /** What a moving ad is for: a campaign piece (end card from the brief) or a project (the owner's own end card). */
+  private async target(user: User, target: { pieceId?: string; projectId?: string }) {
+    if (target.projectId) {
+      const project = await findMyProject(this.prisma, user, target.projectId);
+      const d = await projectMotionDefaults(this.prisma, user, project);
+      return { pieceId: null, projectId: project.id, folder: `/projects/${project.id}/`, ctaOptions: d.ctaOptions, handle: d.handle, businessName: d.businessName, logoUrl: d.logoUrl };
+    }
+    const piece = await findMyPiece(this.prisma, user, target.pieceId ?? '');
+    const d = motionDefaults(piece.campaign);
+    return {
+      pieceId: piece.id,
+      projectId: null,
+      folder: `/pieces/${piece.id}/`,
+      ctaOptions: d.ctaOptions,
+      handle: d.handle,
+      businessName: d.businessName,
+      logoUrl: piece.campaign.business.businessProfile?.logoUrl ?? null,
+    };
+  }
+
+  async start(creator: User, ref: { pieceId?: string; projectId?: string }, dto: MotionOptionsDto) {
+    const target = await this.target(creator, ref);
+    const ownPhoto = dto.imageUrl.includes(`/enhance/${creator.id}/`) || dto.imageUrl.includes(target.folder);
     if (!this.storage.isOurs(dto.imageUrl) || !ownPhoto) {
       throw new BadRequestException(['imageUrl must be a photo you added or enhanced in Cebi']);
     }
     const words = dto.words.map((w) => w.trim().replace(/\s+/g, ' ')).filter(Boolean);
     if (!words.length) throw new BadRequestException(['words must have at least one word']);
-    const defaults = motionDefaults(piece.campaign);
-    // The end card only repeats what the brief says (its code, link or hashtags).
-    if (dto.cta && !defaults.ctaOptions.includes(dto.cta)) {
-      throw new BadRequestException(["cta must be the brief's promo code, link or one of its hashtags"]);
+    // The end card only repeats what the brief says (its code, link or hashtags). Projects have no brief, so no CTA.
+    if (dto.cta && !target.ctaOptions.includes(dto.cta)) {
+      throw new BadRequestException([target.projectId ? 'Projects have no end card call to action' : "cta must be the brief's promo code, link or one of its hashtags"]);
     }
     // Rendering is heavy: one moving ad at a time per person.
     const busy = await this.prisma.mediaJob.findFirst({
@@ -81,9 +100,9 @@ export class StudioMotionService {
     const options: MotionOptions = {
       words,
       cta: dto.cta ?? null,
-      handle: defaults.handle,
-      businessName: defaults.businessName,
-      logoUrl: piece.campaign.business.businessProfile?.logoUrl ?? null,
+      handle: target.handle,
+      businessName: target.businessName,
+      logoUrl: target.logoUrl,
     };
     const variants: MotionVariant[] = MOTION_SET.map((v) => ({ ...v, status: 'QUEUED', storyboardUrl: null, outputUrl: null, error: null }));
     // One moving ad (all 3 variations) costs credits once; redoing one variation is free.
@@ -91,7 +110,8 @@ export class StudioMotionService {
     const job = await this.prisma.mediaJob.create({
       data: {
         userId: creator.id,
-        pieceId: piece.id,
+        pieceId: target.pieceId,
+        projectId: target.projectId,
         kind: 'MOTION',
         inputUrl: dto.imageUrl,
         options: options as unknown as Prisma.InputJsonValue,

@@ -5,12 +5,8 @@ import { VIDEO_FITS, VIDEO_LOOKS, type VideoFit, type VideoLook } from '../../..
 import { CLIP_MOTIONS, CLIP_SECONDS, type ClipSeconds } from '../animate.js';
 import { MOTION_WORD_MAX, MOTION_WORDS_MAX } from '../motion-words.js';
 
-/** Multipart fields with the video. */
-export class PolishDto {
-  @ApiProperty({ format: 'uuid' })
-  @IsUUID()
-  pieceId: string;
-
+/** Multipart fields with the video: how to polish it. */
+export class PolishOptionsDto {
   @ApiPropertyOptional({ enum: VIDEO_LOOKS, default: 'natural' })
   @IsOptional()
   @IsIn(VIDEO_LOOKS)
@@ -27,6 +23,13 @@ export class PolishDto {
   @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value))
   @IsBoolean()
   subtitles?: boolean;
+}
+
+/** Creators: polish a video for a campaign piece. */
+export class PolishDto extends PolishOptionsDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  pieceId: string;
 }
 
 export class AnimateDto {
@@ -49,12 +52,9 @@ export class AnimateDto {
   seconds?: ClipSeconds;
 }
 
-export class MotionDto {
-  @ApiProperty({ format: 'uuid' })
-  @IsUUID()
-  pieceId: string;
-
-  @ApiProperty({ description: 'A photo you added (pieces/...) or enhanced (enhance/...) in Cebi' })
+/** A moving ad: the photo, the words and (campaigns only) the end card. */
+export class MotionOptionsDto {
+  @ApiProperty({ description: 'A photo you added (pieces/... or projects/...) or enhanced (enhance/...) in Cebi' })
   @Matches(/^https:\/\/\S+$/, { message: 'imageUrl must be an https link' })
   @MaxLength(500)
   imageUrl: string;
@@ -72,6 +72,13 @@ export class MotionDto {
   @IsString()
   @MaxLength(30)
   cta?: string;
+}
+
+/** Creators: a moving ad for a campaign piece. */
+export class MotionDto extends MotionOptionsDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  pieceId: string;
 }
 
 export class PickVariantDto {
